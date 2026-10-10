@@ -7,8 +7,10 @@ the weekly report has no sprint to measure and new items fall back to the named 
   add_sprint   refuses a bad id or name, dates that are not dates, an end before the start, an id already in use, and a range that overlaps another
                sprint (two sprints covering one day would make "the sprint that covers the day" ambiguous)
   move_items   moves named items into an existing sprint; refuses an unknown sprint or item; an item already there is left alone
+  move_status  changes ONE item's status (a real transition, with its own timestamp, so the end-of-day delta and the weekly report see it); refuses an unknown
+               item, a status the tracker does not use, and a status the item already has
 
-Both write to the audit log (entity type `sprint` / `item`) with who did it and what changed.
+All write to the audit log (entity type `sprint` / `item`) with who did it and what changed.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from pm.seed.build import CANONICAL_STATUSES
 from pm.storage.db import get_connection
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -95,6 +98,41 @@ def move_items(db_path: str | Path, item_ids: list[str], *, sprint_id: str, by: 
             moved.append(item_id)
         conn.commit()
         return MoveResult(moved, already)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+@dataclass(frozen=True)
+class StatusChange:
+    item_id: str
+    from_status: str
+    to_status: str
+    changed_at: str
+
+
+def move_status(db_path: str | Path, item_id: str, to_status: str, *, by: str = "operator") -> StatusChange:
+    """One item to one status, recorded the way the tracker records any move: a transition row, the new status on the item, `blocked_since` set when it becomes
+    blocked and cleared when it is not, and an audit entry saying who did it. All or nothing."""
+    if to_status not in CANONICAL_STATUSES:
+        raise TrackerAdminRefused(f"{to_status!r} is not a status the tracker uses; it uses {', '.join(sorted(CANONICAL_STATUSES))}")
+    conn = get_connection(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT status FROM items WHERE id = ?", (item_id,)).fetchone()
+        if row is None:
+            raise TrackerAdminRefused(f"there is no item {item_id!r}")
+        from_status = row[0]
+        if from_status == to_status:
+            raise TrackerAdminRefused(f"{item_id} is already {to_status}")
+        changed_at = datetime.now(timezone.utc).isoformat()
+        conn.execute("INSERT INTO item_transitions (item_id, from_status, to_status, changed_at) VALUES (?, ?, ?, ?)", (item_id, from_status, to_status, changed_at))
+        conn.execute("UPDATE items SET status = ?, blocked_since = ? WHERE id = ?", (to_status, changed_at[:10] if to_status == "blocked" else None, item_id))
+        _audit(conn, by, "item.status_changed", "item", item_id, {"from": from_status, "to": to_status})
+        conn.commit()
+        return StatusChange(item_id, from_status, to_status, changed_at)
     except Exception:
         conn.rollback()
         raise

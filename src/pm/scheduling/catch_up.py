@@ -25,7 +25,12 @@ from pathlib import Path
 from spine.scheduling.catchup import DEFAULT_GRACE, CatchUp, CatchUpItem, RunLedger
 
 from pm.approval.service import load_approval_policy
-from pm.jobs import channel_brief_job, end_of_day_job, morning_brief_job
+from pm.jobs import (
+    channel_brief_job,
+    end_of_day_job,
+    morning_brief_job,
+    tracker_delta_job,
+)
 from pm.scheduling import weekly_report as weekly
 
 logger = logging.getLogger(__name__)
@@ -37,6 +42,7 @@ _DONE_STATUSES = {
     "pm:morning_brief:": {morning_brief_job.GENERATED, morning_brief_job.SKIPPED_NON_WORKING_DAY},
     "pm:end_of_day:": {end_of_day_job.SUMMARISED, end_of_day_job.SKIPPED_NON_WORKING_DAY},
     "pm:channel_": {channel_brief_job.PROPOSED_FROM_RECORD, channel_brief_job.SKIPPED_NON_WORKING_DAY},
+    "pm:tracker_delta:": {tracker_delta_job.SUMMARISED, tracker_delta_job.SKIPPED_QUIET, tracker_delta_job.SKIPPED_NON_WORKING_DAY},  # a quiet day is a finished run
 }
 
 

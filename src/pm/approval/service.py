@@ -180,6 +180,8 @@ def _summarize(proposal: Proposal) -> PendingApproval:
     summary = f"Morning brief for {date} to {named}"
     if proposal.type == EOD_PROPOSAL_TYPE:
         summary = f"End-of-day summary for {date} to {named}"
+        if payload.get("kind") == "tracker_delta":
+            summary = f"Tracker changes for {date} to {named}"
     if proposal.type == NUDGE_PROPOSAL_TYPE:
         summary = f"Reminder to {payload.get('recipient_name') or target} about commitment #{payload.get('commitment_id')}"
     if proposal.type == ESCALATION_PROPOSAL_TYPE:

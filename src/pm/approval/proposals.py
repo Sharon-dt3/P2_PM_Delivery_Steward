@@ -44,9 +44,15 @@ def format_brief_message(label: str, local_date: str, content: str) -> str:
     return f"{label}Morning brief — {local_date}\n\n{content}"
 
 
-def format_summary_message(label: str, local_date: str, content: str) -> str:
+SUMMARY_TITLE = "End-of-day summary"
+TRACKER_DELTA_TITLE = "Tracker changes"
+TRACKER_DELTA_KIND = "tracker_delta"
+TRACKER_DELTA_KEY_SUFFIX = "tracker-delta"  # a channel gets its evening summary AND this, for the same target and day: they must not share a proposal key
+
+
+def format_summary_message(label: str, local_date: str, content: str, title: str = SUMMARY_TITLE) -> str:
     """The exact text posted for an end-of-day summary: an optional label, a dated title, then the summary."""
-    return f"{label}End-of-day summary — {local_date}\n\n{content}"
+    return f"{label}{title} — {local_date}\n\n{content}"
 
 
 def propose_end_of_day_summary(
@@ -60,9 +66,29 @@ def propose_end_of_day_summary(
     """Returns (proposal, created): one per target channel per local day, like the brief. Same shape as
     the brief's proposal (payload = what would be posted and where; original_model_output = the lines with
     their references and quotes and what grounding dropped), so the same gate handles both."""
+    return _propose_summary(summary, config, local_date=local_date, taken_at=taken_at, db_path=db_path, title=SUMMARY_TITLE, key_suffix="", kind=None)
+
+
+def propose_tracker_delta(
+    summary: EndOfDaySummary,
+    config: ProjectScheduleConfig,
+    *,
+    local_date: str,
+    taken_at: str,
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> tuple[Proposal, bool]:
+    """What changed in the tracker between the morning and the evening, as its own proposal: the same type, so the same card, approval and send, but its own
+    key (a channel also has its evening summary for the same target and day) and its own title, so a person can tell the two apart."""
+    return _propose_summary(summary, config, local_date=local_date, taken_at=taken_at, db_path=db_path, title=TRACKER_DELTA_TITLE,
+                            key_suffix=f":{TRACKER_DELTA_KEY_SUFFIX}", kind=TRACKER_DELTA_KIND)
+
+
+def _propose_summary(
+    summary: EndOfDaySummary, config: ProjectScheduleConfig, *, local_date: str, taken_at: str, db_path: str | Path, title: str, key_suffix: str, kind: str | None,
+) -> tuple[Proposal, bool]:
     target = config.publish_channel_id or config.channel_id
-    content = format_summary_message(config.message_label, local_date, summary.content)
-    key = f"{EOD_PROPOSAL_TYPE}:{target}:{local_date}"
+    content = format_summary_message(config.message_label, local_date, summary.content, title)
+    key = f"{EOD_PROPOSAL_TYPE}:{target}:{local_date}{key_suffix}"
     store = ProposalStore(db_path)
 
     existing = store.get_by_idempotency_key(key)
@@ -74,23 +100,26 @@ def propose_end_of_day_summary(
         for section in EOD_SECTION_ORDER
         for line in summary.sections[section]
     ]
+    payload = {
+        "channel_id": config.channel_id,
+        "target_channel": target,
+        "local_date": local_date,
+        "snapshot_taken_at": taken_at,
+        "morning_taken_at": summary.facts.morning_taken_at,
+        "content": content,
+    }
+    if kind:
+        payload["kind"] = kind
     proposal = store.create(
         type=EOD_PROPOSAL_TYPE,
-        payload={
-            "channel_id": config.channel_id,
-            "target_channel": target,
-            "local_date": local_date,
-            "snapshot_taken_at": taken_at,
-            "morning_taken_at": summary.facts.morning_taken_at,
-            "content": content,
-        },
+        payload=payload,
         original_model_output={"content": content, "lines": lines, "dropped": summary.dropped, "changed_items": summary.facts.changed_ids},
         source_refs=sorted({line["reference_id"] for line in lines if line["reference_id"]}),
         idempotency_key=key,
     )
     write_audit(
         db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
-        details={"type": EOD_PROPOSAL_TYPE, "target": target, "local_date": local_date},
+        details={"type": EOD_PROPOSAL_TYPE, "target": target, "local_date": local_date, **({"kind": kind} if kind else {})},
     )
     return proposal, True
 

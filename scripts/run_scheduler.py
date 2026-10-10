@@ -46,6 +46,7 @@ from pm.approval.settings import describe_settings
 from pm.jobs.end_of_day_job import run_end_of_day_job
 from pm.jobs.morning_brief_job import run_morning_brief_job
 from pm.scheduling import catch_up as catch_up_on_startup
+from pm.scheduling import tracker_delta
 from pm.scheduling import weekly_report as weekly
 from pm.scheduling.channel_briefs import add_channel_brief_jobs
 from pm.scheduling.clock import (
@@ -110,6 +111,14 @@ def _print_weekly(scheduler, schedule) -> None:
     print(f"  weekly_report    at {schedule.day} {schedule.at.strftime('%H:%M')} {schedule.timezone}  next: {nxt.isoformat() if nxt else 'never'}  (a draft proposal; never sent)")
 
 
+def _print_tracker_delta(scheduler, entries) -> None:
+    now = datetime.now(timezone.utc)
+    for channel_config, name in entries:
+        job = scheduler.get_job(tracker_delta.job_id(channel_config))
+        nxt = job.trigger.get_next_fire_time(None, now) if job else None
+        print(f"  tracker_delta  {name}: at {tracker_delta.delta_time(channel_config).strftime('%H:%M')} {channel_config.timezone}  next: {nxt.isoformat() if nxt else 'never'}  (posts only when something changed)")
+
+
 def _print_channel_briefs(scheduler, entries) -> None:
     """The real-channel briefs: each channel's own timezone, and the next time each job fires."""
     now = datetime.now(timezone.utc)
@@ -142,6 +151,9 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
                              "never sent (default: PM_WEEKLY_REPORT=1)")
     parser.add_argument("--weekly-gateway", choices=["llm", "scripted", "none"], default="llm",
                         help="who writes the weekly report's narrative: the model set by the environment, a stand-in, or nobody")
+    parser.add_argument("--tracker-delta", action="store_true", default=tracker_delta.enabled(),
+                        help="with --channel-briefs: also post what changed in the tracker today to each channel, a few minutes after its evening summary; a day "
+                             "with no change posts nothing (default: PM_TRACKER_DELTA=1)")
     parser.add_argument("--no-catch-up", action="store_true",
                         help="do not make up the jobs that were due while the scheduler was stopped (default: make up each job's latest missed run, up to "
                              "PM_CATCH_UP_HOURS back, default 72; one that is more than 6 hours late waits for a person's approval)")
@@ -184,11 +196,15 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     sample = args.with_sample_project or not channels
     scheduler = build_scheduler([config] if sample else [], _gateway(args.gateway), db_path=args.db)
     entries = add_channel_brief_jobs(scheduler, channels, db_path=args.db) if channels else []
+    delta_entries = tracker_delta.add_tracker_delta_jobs(scheduler, entries, _gateway(args.gateway), db_path=args.db) if args.tracker_delta and entries else []
+    if args.tracker_delta and not entries:
+        print("--tracker-delta needs --channel-briefs: it posts to the channels the briefs run for. Nothing was scheduled for it.")
     weekly_schedule = weekly.add_weekly_report_job(scheduler, db_path=args.db, gateway=_weekly_gateway(args.weekly_gateway)) if args.weekly_report else None
     if args.print_schedule:
         if sample:
             _print_schedule(scheduler, config)
         _print_channel_briefs(scheduler, entries)
+        _print_tracker_delta(scheduler, delta_entries)
         if weekly_schedule:
             _print_weekly(scheduler, weekly_schedule)
         return 0
@@ -200,6 +216,7 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     if sample:
         _print_schedule(scheduler, config)
     _print_channel_briefs(scheduler, entries)
+    _print_tracker_delta(scheduler, delta_entries)
     if weekly_schedule:
         _print_weekly(scheduler, weekly_schedule)
     if not block:
