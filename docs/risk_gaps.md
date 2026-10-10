@@ -1,0 +1,32 @@
+# Gap detection, scheduled live
+
+Once a day, propose a risk-log entry for each blocker that has none and has been blocked longer than the configured threshold. Opt-in. Only ever PROPOSALS.
+
+| | |
+|---|---|
+| Turn it on | `--risk-gaps` on `scripts/run_scheduler.py`, or `PM_RISK_GAPS=1`. It needs `--channel-briefs`: it runs on the first channel's calendar. `--risk-gaps-gateway scripted` writes the prose from the facts with no model (default `llm`). |
+| When | Ten minutes after the first channel's morning brief, in that channel's timezone, on its working days (08:10 Colombo for p1-agent-test). One job for the whole project: the tracker and the risk log are project-wide, so running it per channel would repeat the same check. |
+| What it makes | One approval card per blocker: the blocker, the evidence, how long it has been open against the threshold, a drafted mitigation, an owner only where the tracker names one. Nothing is written to the risk log until a person approves, and a risk-log proposal is **never** auto-approved. |
+| A quiet day | Nothing new makes nothing: no card, no model call. |
+| Threshold | `config/risk_promotion.yaml` (2 days), or `PM_RISK_PROMOTION_THRESHOLD_DAYS`. A blocker is proposed once it is OLDER than the threshold. |
+| Memory | A blocker a person rejected is not proposed again unless its material facts changed. One still awaiting a decision is not piled on. |
+| Catch-up | A missed run is made up at the next scheduler start; it only proposes, so a late run needs no hold. |
+
+## What counts as already covered
+
+A blocker is covered by a risk-log entry, in any status, that
+
+1. **names the item** (`related_item_id`), or
+2. **cites the exact message the item was created from.** Entries made from a channel record carry no item link, but they say which message they came from
+   ("(From teams-agent-test message 1791364185931 on 2026-10-07.)"), and so does the item (`source_message_id`).
+
+It is a match on one identifier, never on similar wording: a risk that merely reads like a blocker covers nothing. A longer id that merely starts with another is a
+different id, and an id with no "message" before it is not a citation.
+
+Before this rule the detector could not see the entries made from chat, so it listed three blockers as gaps that were already in the risk log and would have proposed
+near-duplicates every morning. On the live data the blockers it counts as covered went from 3 to 7.
+
+## Still not covered
+
+- A risk entered by hand that describes a blocker in its own words and cites no message and names no item is not recognised as covering it. Link it to the item.
+- Gap detection is project-wide. It does not say which channel a gap came from.
