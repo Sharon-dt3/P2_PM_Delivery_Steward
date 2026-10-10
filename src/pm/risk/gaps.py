@@ -188,7 +188,7 @@ def current_blockers(snapshot: ProjectSnapshot) -> list[str]:
 
 
 # "(From p1-agent-test message 1791364185931 on 2026-10-07.)": how an entry made from a channel message says which message it came from.
-_MESSAGE_CITATION = re.compile(r"\bmessage\s+([A-Za-z0-9_-]+)(?=[\s.),;]|$)")
+_MESSAGE_CITATION = re.compile(r"\bmessage\s+([A-Za-z0-9_-]+)")  # the id is the whole run of id characters: a prefix of a longer id is a different id
 
 
 def covered_items(snapshot: ProjectSnapshot) -> set[str]:

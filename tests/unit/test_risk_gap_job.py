@@ -85,6 +85,20 @@ def test_an_entry_that_names_the_item_still_covers_it_whatever_its_status():
     assert covered_items(snap) == {"PM-031"}
 
 
+@pytest.mark.parametrize("text", [
+    "(From teams-agent-test message 1791364176238 on 2026-10-07.)",
+    "(from message 1791364176238.)",
+    "message 1791364176238: the key was not provided",
+    "see (message 1791364176238), which says so",
+    "message 1791364176238, then another",
+    "message 1791364176238",
+])
+def test_the_citation_is_found_whatever_punctuation_follows_the_id(text):
+    snap = snapshot([blocked("PM-031", "1791364176238")], [risk("RISK-004", text)])
+
+    assert covered_items(snap) == {"PM-031"}
+
+
 def test_the_message_id_may_be_in_the_title_and_the_citation_may_end_a_sentence():
     snap = snapshot([blocked("PM-031", "1791364176238")], [risk("RISK-004", "nothing", title="Staging key (from message 1791364176238.)")])
 
