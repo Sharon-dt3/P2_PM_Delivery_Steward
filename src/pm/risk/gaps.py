@@ -15,6 +15,7 @@ someone, a commit author or a message author is not evidence of ownership.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from zoneinfo import ZoneInfo
@@ -186,9 +187,23 @@ def current_blockers(snapshot: ProjectSnapshot) -> list[str]:
     return sorted(item.id for item in snapshot.items if item.status == "blocked")
 
 
+# "(From p1-agent-test message 1791364185931 on 2026-10-07.)": how an entry made from a channel message says which message it came from.
+_MESSAGE_CITATION = re.compile(r"\bmessage\s+([A-Za-z0-9_-]+)(?=[\s.),;]|$)")
+
+
 def covered_items(snapshot: ProjectSnapshot) -> set[str]:
-    """Items that have a risk-log entry, in any status."""
-    return {risk.related_item_id for risk in snapshot.risks if risk.related_item_id}
+    """Items that have a risk-log entry, in any status.
+
+    An entry covers an item when it NAMES the item (`related_item_id`), or when it cites the exact message the item was created from. The second matters for entries
+    made from a channel record: they carry no item link, but they say which message they came from, and so does the item (`source_message_id`). It is a match on
+    one identifier, never on similar wording: a risk that merely reads like a blocker covers nothing."""
+    covered = {risk.related_item_id for risk in snapshot.risks if risk.related_item_id}
+    item_by_message = {item.source_message_id: item.id for item in snapshot.items if item.source_message_id}
+    for risk in snapshot.risks:
+        for message_id in _MESSAGE_CITATION.findall(f"{risk.title} {risk.description}"):
+            if message_id in item_by_message:
+                covered.add(item_by_message[message_id])
+    return covered
 
 
 def _as_of(snapshot: ProjectSnapshot) -> date:

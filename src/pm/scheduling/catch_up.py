@@ -29,6 +29,7 @@ from pm.jobs import (
     channel_brief_job,
     end_of_day_job,
     morning_brief_job,
+    risk_gap_job,
     tracker_delta_job,
 )
 from pm.scheduling import weekly_report as weekly
@@ -42,6 +43,7 @@ _DONE_STATUSES = {
     "pm:morning_brief:": {morning_brief_job.GENERATED, morning_brief_job.SKIPPED_NON_WORKING_DAY},
     "pm:end_of_day:": {end_of_day_job.SUMMARISED, end_of_day_job.SKIPPED_NON_WORKING_DAY},
     "pm:channel_": {channel_brief_job.PROPOSED_FROM_RECORD, channel_brief_job.SKIPPED_NON_WORKING_DAY},
+    "pm:risk_gaps": {risk_gap_job.PROPOSED, risk_gap_job.NOTHING_NEW, risk_gap_job.SKIPPED_NON_WORKING_DAY},  # a run that found nothing new is a finished run
     "pm:tracker_delta:": {tracker_delta_job.SUMMARISED, tracker_delta_job.SKIPPED_QUIET, tracker_delta_job.SKIPPED_NON_WORKING_DAY},  # a quiet day is a finished run
 }
 
@@ -71,7 +73,7 @@ def succeeded(job_id: str, result: object) -> bool:
 def hold(func) -> dict | None:
     """The keyword arguments that keep a late run from posting itself: the approval policy with auto-approve off. {} for the weekly report (never sent). None for
     a job that takes no policy, which is therefore not made up when late."""
-    if func is weekly.run_weekly_report_scheduled:
+    if func is weekly.run_weekly_report_scheduled or func is risk_gap_job.run_risk_gap_job:  # neither sends anything: one makes a draft, the other only proposals
         return {}
     if "policy" in inspect.signature(func).parameters:
         return {"policy": replace(load_approval_policy(), auto_approve=False)}

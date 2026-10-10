@@ -46,7 +46,7 @@ from pm.approval.settings import describe_settings
 from pm.jobs.end_of_day_job import run_end_of_day_job
 from pm.jobs.morning_brief_job import run_morning_brief_job
 from pm.scheduling import catch_up as catch_up_on_startup
-from pm.scheduling import tracker_delta
+from pm.scheduling import risk_gaps, tracker_delta
 from pm.scheduling import weekly_report as weekly
 from pm.scheduling.channel_briefs import add_channel_brief_jobs
 from pm.scheduling.clock import (
@@ -111,6 +111,14 @@ def _print_weekly(scheduler, schedule) -> None:
     print(f"  weekly_report    at {schedule.day} {schedule.at.strftime('%H:%M')} {schedule.timezone}  next: {nxt.isoformat() if nxt else 'never'}  (a draft proposal; never sent)")
 
 
+def _print_risk_gaps(scheduler, config) -> None:
+    if config is None:
+        return
+    job = scheduler.get_job(risk_gaps.JOB_ID)
+    nxt = job.trigger.get_next_fire_time(None, datetime.now(timezone.utc)) if job else None
+    print(f"  risk_gaps      at {risk_gaps.run_time(config).strftime('%H:%M')} {config.timezone}  next: {nxt.isoformat() if nxt else 'never'}  (proposals only; a person decides each)")
+
+
 def _print_tracker_delta(scheduler, entries) -> None:
     now = datetime.now(timezone.utc)
     for channel_config, name in entries:
@@ -154,6 +162,11 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     parser.add_argument("--tracker-delta", action="store_true", default=tracker_delta.enabled(),
                         help="with --channel-briefs: also post what changed in the tracker today to each channel, a few minutes after its evening summary; a day "
                              "with no change posts nothing (default: PM_TRACKER_DELTA=1)")
+    parser.add_argument("--risk-gaps", action="store_true", default=risk_gaps.enabled(),
+                        help="with --channel-briefs: once a day, propose a risk-log entry (an approval card) for each blocker that has none and has been blocked longer than "
+                             "the configured threshold; nothing is written until a person approves (default: PM_RISK_GAPS=1)")
+    parser.add_argument("--risk-gaps-gateway", choices=["llm", "scripted"], default="llm",
+                        help="who phrases those proposals: the model set by the environment, or the facts in plain order")
     parser.add_argument("--no-catch-up", action="store_true",
                         help="do not make up the jobs that were due while the scheduler was stopped (default: make up each job's latest missed run, up to "
                              "PM_CATCH_UP_HOURS back, default 72; one that is more than 6 hours late waits for a person's approval)")
@@ -199,12 +212,16 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     delta_entries = tracker_delta.add_tracker_delta_jobs(scheduler, entries, _gateway(args.gateway), db_path=args.db) if args.tracker_delta and entries else []
     if args.tracker_delta and not entries:
         print("--tracker-delta needs --channel-briefs: it posts to the channels the briefs run for. Nothing was scheduled for it.")
+    gap_config = risk_gaps.add_risk_gap_job(scheduler, entries, db_path=args.db, gateway_kind=args.risk_gaps_gateway) if args.risk_gaps else None
+    if args.risk_gaps and gap_config is None:
+        print("--risk-gaps needs --channel-briefs: it runs on the first channel's calendar. Nothing was scheduled for it.")
     weekly_schedule = weekly.add_weekly_report_job(scheduler, db_path=args.db, gateway=_weekly_gateway(args.weekly_gateway)) if args.weekly_report else None
     if args.print_schedule:
         if sample:
             _print_schedule(scheduler, config)
         _print_channel_briefs(scheduler, entries)
         _print_tracker_delta(scheduler, delta_entries)
+        _print_risk_gaps(scheduler, gap_config)
         if weekly_schedule:
             _print_weekly(scheduler, weekly_schedule)
         return 0
@@ -217,6 +234,7 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
         _print_schedule(scheduler, config)
     _print_channel_briefs(scheduler, entries)
     _print_tracker_delta(scheduler, delta_entries)
+    _print_risk_gaps(scheduler, gap_config)
     if weekly_schedule:
         _print_weekly(scheduler, weekly_schedule)
     if not block:
