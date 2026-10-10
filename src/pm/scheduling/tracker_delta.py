@@ -27,7 +27,10 @@ def enabled() -> bool:
 
 def delta_time(config: ProjectScheduleConfig) -> time:
     """The time the delta runs in the channel's timezone: its evening summary time plus a few minutes."""
-    return (datetime.combine(date(2000, 1, 1), config.end_of_day_time) + timedelta(minutes=DELTA_AFTER_EVENING_MINUTES)).time().replace(second=0, microsecond=0)
+    shifted = datetime.combine(date(2000, 1, 1), config.end_of_day_time) + timedelta(minutes=DELTA_AFTER_EVENING_MINUTES)
+    if shifted.date() != date(2000, 1, 1):  # an evening summary just before midnight: the delta must not slip into the next day's calendar
+        return time(23, 59)
+    return shifted.time().replace(second=0, microsecond=0)
 
 
 def job_id(config: ProjectScheduleConfig) -> str:
