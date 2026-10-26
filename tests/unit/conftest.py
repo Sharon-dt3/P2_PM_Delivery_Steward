@@ -63,6 +63,9 @@ def _tests_never_touch_the_real_supabase_mirror(monkeypatch, tmp_path):
     monkeypatch.setenv("PM_SUPABASE_MIRROR", "0")
     monkeypatch.setenv("SUPABASE_DB_URL", "")
     monkeypatch.setenv("PM_RISK_LOG_SYNC", "0")  # likewise: no test may rewrite the committed risk log
+    # The real .env can say PM_TRACKER=jira (and holds the Jira token). Without this pin, every test that reads the tracker would read the REAL Jira: slow, dependent on the
+    # network, and no longer a test of the seeded data. load_dotenv() does not override a variable already set. Tests of the Jira tracker set their own values.
+    monkeypatch.setenv("PM_TRACKER", "mock")
     # Approving a risk-log proposal WRITES to the risk log. Every test gets its own copy of the frozen original three, so a test that
     # approves one (or a regression that lets one through) can never edit the fixture the rest of the suite reads.
     own_copy = tmp_path / "risk_log_for_this_test.csv"
