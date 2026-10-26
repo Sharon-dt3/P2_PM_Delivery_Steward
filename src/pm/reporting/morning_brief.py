@@ -291,6 +291,7 @@ def _sprint_scope_facts(facts: MorningBriefFacts) -> list[_FactLine]:
                 f"{sprint.display_name} ({sprint.sprint_id}), day {sprint.day_number} of "
                 f"{sprint.total_days} ({sprint.start_date} to {sprint.end_date}); "
                 f"{sprint.done_items} of {sprint.total_items} items in this sprint are done."
+                + (" More than one sprint is under way across these projects; this is the one with the most items." if sprint.others_current else "")
             ),
         )
     ]

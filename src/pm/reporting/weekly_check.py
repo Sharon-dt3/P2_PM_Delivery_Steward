@@ -17,6 +17,7 @@ from datetime import date
 from zoneinfo import ZoneInfo
 
 from pm.reporting.weekly import _SEVERITY_RANK, TOP_RISKS, WeeklyFacts, grace_days
+from pm.state.current_sprint import choose_current_sprint
 from pm.state.moments import parse_moment
 from pm.state.snapshot import UNMAPPED, ProjectSnapshot
 
@@ -29,10 +30,7 @@ def recompute_figures(end: ProjectSnapshot, start: ProjectSnapshot, previous: Pr
     today = _day(end)
     figures: dict[str, int] = {"grace_days": grace_days()}
 
-    sprint = None
-    for candidate in end.sprints:
-        if date.fromisoformat(candidate.start_date) <= today <= date.fromisoformat(candidate.end_date):
-            sprint = candidate
+    sprint, _ = choose_current_sprint(end, today)  # the same rule the report uses; it used to take the last match where the report took the first
     members = [item for item in end.items if sprint is not None and item.sprint_id == sprint.id]
     if sprint is not None:
         figures["sprint.day"] = (today - date.fromisoformat(sprint.start_date)).days + 1
@@ -104,14 +102,17 @@ def _recorded_text(facts: WeeklyFacts) -> list[str]:
 
 def unexplained_numbers(facts: WeeklyFacts, text: str) -> set[int]:
     """Numbers in the text that are not figures: set aside the free text quoted from the tracker and the risk log (titles, raw statuses), ids
-    (PM-031, RISK-002, sprint-13), dates, the sprint's own name and rank markers first."""
+    (PM-031, RISK-002, sprint-13, and a Jira key like RSA-109 with the address of its page), dates, the sprint's own name and rank markers first."""
     stripped = text
     for words in _recorded_text(facts):  # a title or a raw status is what someone wrote in the tracker or the risk log, not something computed: "P1 uses graph ids"
         stripped = re.sub(re.escape(words), " ", stripped, flags=re.IGNORECASE)
+    stripped = re.sub(r"\]\(https?://[^)]*\)", "]", stripped)  # the address a link points to is not something the report states
     stripped = re.sub(r"\b(?:PM|RISK|sprint)-\d+\b", " ", stripped)
+    stripped = re.sub(r"\b[A-Z][A-Z0-9_]{1,9}-\d+\b", " ", stripped)  # an item key of any Jira project (RSA-109): its digits are a name, not a count
     stripped = re.sub(r"\d{4}-\d{2}-\d{2}", " ", stripped)
     if facts.sprint:
         stripped = stripped.replace(facts.sprint.display_name, " ")
+        stripped = stripped.replace(f"({facts.sprint.sprint_id})", " ")  # the report names a sprint as "Sprint 2 - Design (1667)": a tracker's own id for it, not a count
     stripped = re.sub(r"(?m)^\d+\. ", " ", stripped)
     allowed = {int(f.value) for f in facts.figures if isinstance(f.value, (int, float))}
     # A model line may quote a recorded title in plainer case or in part ("... a recurring 403 Forbidden error"), so a number that is written inside a recorded

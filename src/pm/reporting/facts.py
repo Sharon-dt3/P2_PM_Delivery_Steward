@@ -68,6 +68,7 @@ from pydantic import BaseModel
 from pm.adapters.commitments import Commitment
 from pm.people import AMBIGUOUS, IGNORED, PERSON, UNKNOWN, Person, name_key
 from pm.people import labels as people_labels
+from pm.state.current_sprint import choose_current_sprint
 from pm.state.moments import parse_moment
 from pm.state.snapshot import UNMAPPED, ProjectSnapshot
 
@@ -155,6 +156,7 @@ class SprintScopeFacts(BaseModel):
     total_days: int  # inclusive day count of the sprint
     total_items: int
     done_items: int
+    others_current: bool = False  # more than one sprint is under way across the projects read (Jira); this is the one with the most items
 
 
 class MorningBriefFacts(BaseModel):
@@ -170,24 +172,25 @@ class MorningBriefFacts(BaseModel):
 
 
 def _resolve_sprint_scope(snapshot: ProjectSnapshot, as_of_date: str) -> SprintScopeFacts | None:
-    for sprint in snapshot.sprints:
-        if sprint.start_date <= as_of_date <= sprint.end_date:
-            start = date.fromisoformat(sprint.start_date)
-            end = date.fromisoformat(sprint.end_date)
-            today = date.fromisoformat(as_of_date)
-            in_sprint = [item for item in snapshot.items if item.sprint_id == sprint.id]
-            done = [item for item in in_sprint if item.status == "done"]
-            return SprintScopeFacts(
-                sprint_id=sprint.id,
-                display_name=sprint.display_name,
-                start_date=sprint.start_date,
-                end_date=sprint.end_date,
-                day_number=(today - start).days + 1,
-                total_days=(end - start).days + 1,
-                total_items=len(in_sprint),
-                done_items=len(done),
-            )
-    return None  # as_of_date isn't covered by any sprint on file -- an honest gap, not an error
+    today = date.fromisoformat(as_of_date)
+    sprint, others_current = choose_current_sprint(snapshot, today)
+    if sprint is None:
+        return None  # as_of_date isn't covered by any sprint on file -- an honest gap, not an error
+    start = date.fromisoformat(sprint.start_date)
+    end = date.fromisoformat(sprint.end_date)
+    in_sprint = [item for item in snapshot.items if item.sprint_id == sprint.id]
+    done = [item for item in in_sprint if item.status == "done"]
+    return SprintScopeFacts(
+        sprint_id=sprint.id,
+        display_name=sprint.display_name,
+        start_date=sprint.start_date,
+        end_date=sprint.end_date,
+        day_number=(today - start).days + 1,
+        total_days=(end - start).days + 1,
+        total_items=len(in_sprint),
+        done_items=len(done),
+        others_current=others_current,
+    )
 
 
 def _roster_people(snapshot: ProjectSnapshot) -> list[Person]:

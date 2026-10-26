@@ -248,3 +248,37 @@ def test_a_title_quoted_in_plainer_case_or_in_part_by_the_narrative_does_not_tri
 
     assert check_report(facts, plainer, end, start, previous) == []  # lower-cased, and only a part of the title
     assert unexplained_numbers(facts, plainer + "\n- and 404 more.") == {404}  # a number that is in no title and no figure is still caught
+
+
+# ---- Jira item keys and links are names, not figures
+
+
+def test_a_jira_key_and_the_address_a_link_points_to_are_not_stray_numbers(report):
+    facts, text, _ = report
+    jira_text = text + "\nCompleted this week: [RSA-109](https://dt3.example.invalid/browse/RSA-109), RSA-110 and [VIZ-2048](https://dt3.example.invalid/browse/VIZ-2048)."
+    assert unexplained_numbers(facts, jira_text) == set()
+
+
+def test_a_bare_number_next_to_a_jira_key_is_still_caught(report):
+    facts, text, _ = report
+    assert unexplained_numbers(facts, text + "\nRSA-109 and 77 others.") == {77}
+
+
+def test_a_number_inside_a_link_text_that_is_not_a_key_is_still_caught(report):
+    facts, text, _ = report
+    assert unexplained_numbers(facts, text + "\n[about 55 items](https://dt3.example.invalid/x).") == {55}
+
+
+def test_a_numeric_sprint_id_is_a_name_and_not_a_stray_number(report):
+    """Jira's sprint ids are numbers, so the report reads 'Sprint 2 - Design (1667)'. The id in brackets is not a figure; a bare 1667 elsewhere still is."""
+    facts, text, _ = report
+    sprint = facts.sprint.model_copy(update={"sprint_id": "1667", "display_name": "Sprint 2 - Design"})
+    facts = facts.model_copy(update={"sprint": sprint})
+    stray = unexplained_numbers(facts, "- Sprint 2 - Design (1667) and also 1667 items.")
+    assert 1667 in stray
+    assert 1667 not in unexplained_numbers(facts, "- Sprint 2 - Design (1667).")
+
+
+def test_the_digits_in_the_address_a_link_points_to_are_not_stray_numbers(report):
+    facts, text, _ = report
+    assert unexplained_numbers(facts, text + "\nSee [the board](https://dt3.example.invalid/boards/4821/backlog?x=906).") == set()

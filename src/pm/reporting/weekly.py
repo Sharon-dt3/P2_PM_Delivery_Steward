@@ -21,6 +21,7 @@ from datetime import date
 from pydantic import BaseModel
 
 from pm.reporting.facts import SprintScopeFacts
+from pm.state.current_sprint import choose_current_sprint
 from pm.state.moments import parse_moment
 from pm.state.snapshot import UNMAPPED, NormalizedItem, ProjectSnapshot
 
@@ -82,16 +83,16 @@ def _local_date(snapshot: ProjectSnapshot) -> date:
 
 def _sprint_of(snapshot: ProjectSnapshot) -> SprintScopeFacts | None:
     today = _local_date(snapshot)
-    for sprint in snapshot.sprints:
-        start, end = date.fromisoformat(sprint.start_date), date.fromisoformat(sprint.end_date)
-        if start <= today <= end:
-            members = [i for i in snapshot.items if i.sprint_id == sprint.id]
-            return SprintScopeFacts(
-                sprint_id=sprint.id, display_name=sprint.display_name, start_date=sprint.start_date, end_date=sprint.end_date,
-                day_number=(today - start).days + 1, total_days=(end - start).days + 1,
-                total_items=len(members), done_items=sum(1 for i in members if i.status == "done"),
-            )
-    return None
+    sprint, others_current = choose_current_sprint(snapshot, today)
+    if sprint is None:
+        return None
+    start, end = date.fromisoformat(sprint.start_date), date.fromisoformat(sprint.end_date)
+    members = [i for i in snapshot.items if i.sprint_id == sprint.id]
+    return SprintScopeFacts(
+        sprint_id=sprint.id, display_name=sprint.display_name, start_date=sprint.start_date, end_date=sprint.end_date,
+        day_number=(today - start).days + 1, total_days=(end - start).days + 1,
+        total_items=len(members), done_items=sum(1 for i in members if i.status == "done"), others_current=others_current,
+    )
 
 
 def _done(snapshot: ProjectSnapshot) -> set[str]:
@@ -183,6 +184,8 @@ def render_weekly_report(facts: WeeklyFacts, narrative=None) -> str:
     if facts.sprint:
         s = facts.sprint
         out.append(f"- {s.display_name} ({s.sprint_id}), day {s.day_number} of {s.total_days}: {s.done_items} of {_plural(s.total_items, 'item')} done.")
+        if s.others_current:
+            out.append("- More than one sprint is under way across these projects; this report covers the one with the most items.")
         if facts.by_status:
             out.append("- By status: " + ", ".join(f"{name} {n}" for name, n in facts.by_status.items()) + ".")
     else:

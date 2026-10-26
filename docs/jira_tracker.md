@@ -70,6 +70,15 @@ an item whose done date is unknown is never hidden on a guess.
 A blocked item **nobody owns** is not in anyone's section, so it is also said under **Blockers**: `RSA-91 (title): blocked in the tracker, and nobody is assigned.` It is not repeated if a risk entry
 already names it, and it stays in the breakdown of items nobody owns.
 
+## Which sprint is "the current one"
+
+One team has one sprint at a time. Jira across several projects has several running at once, and the brief, the weekly report and the report's own recomputation each used to pick a different one, so
+the weekly report disagreed with its own check and was refused. They now all use one rule (`pm/state/current_sprint.py`): of the sprints that cover the day, the one with the **most items**, then the
+one that started first, then the lower id. When others were also running, the brief and the weekly report say so (without a number): "More than one sprint is under way across these projects". A
+report about several teams cannot cover all their sprints at once, so for a real brief or weekly report set `PM_JIRA_PROJECTS` to one team's projects.
+
+The weekly report's number check also treats a Jira key (`RSA-109`), the address a link points to, and a numeric sprint id (`Sprint 2 (1667)`) as names, not figures.
+
 ## Open items nobody owns, in the morning brief
 
 On Jira there can be many (RSA alone has 78). Five or fewer are one line each, as before. More are **broken down by status with a count**, blocked first, then in progress, in review, backlog and any
