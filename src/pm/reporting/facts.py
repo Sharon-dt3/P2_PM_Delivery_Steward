@@ -60,7 +60,7 @@ the four normal buckets or PM-10's own explicit no-update line.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
@@ -72,6 +72,7 @@ from pm.state.moments import parse_moment
 from pm.state.snapshot import UNMAPPED, ProjectSnapshot
 
 _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
+DELIVERED_DAYS_WITHOUT_A_SPRINT = 7  # with no current sprint to measure from, "delivered" means the last week
 
 
 class ItemFact(BaseModel):
@@ -159,6 +160,7 @@ class SprintScopeFacts(BaseModel):
 class MorningBriefFacts(BaseModel):
     as_of: str  # the snapshot's own taken_at, carried through unchanged
     sprint: SprintScopeFacts | None = None  # None if taken_at's date falls outside every known sprint
+    delivered_since: str | None = None  # when the tracker says when an item became done, "Delivered" lists only items done on or after this date; None means no limit (the tracker does not say)
     people: list[PersonFacts]
     blockers: list[BlockerFact]
     author_notes: list[AuthorNote] = []  # authors that are ambiguous or unmatched: counted for nobody, and said so
@@ -252,8 +254,18 @@ def _person_names(snapshot: ProjectSnapshot) -> dict[str, str]:
     return people_labels(_roster_people(snapshot))  # "the same name" is the one rule's: ignoring case and outer spaces, as P1 matches names
 
 
+def _delivered_since(snapshot: ProjectSnapshot, sprint: SprintScopeFacts | None, as_of_date: str) -> str | None:
+    """The date from which a done item counts as delivered: the start of the current sprint, or seven days back when no sprint is current. None, meaning no limit, when
+    the tracker does not say when anything became done (the mock)."""
+    if not any(item.done_at for item in snapshot.items):
+        return None
+    if sprint is not None:
+        return sprint.start_date
+    return (date.fromisoformat(as_of_date) - timedelta(days=DELIVERED_DAYS_WITHOUT_A_SPRINT)).isoformat()
+
+
 def _compute_person_facts(
-    snapshot: ProjectSnapshot, commit_counts: dict[str, int], names: dict[str, str]
+    snapshot: ProjectSnapshot, commit_counts: dict[str, int], names: dict[str, str], delivered_since: str | None = None
 ) -> list[PersonFacts]:
     # The roster is the base set (PM-10): every person snapshot.roster
     # names gets a PersonFacts entry, whether or not they own a single
@@ -276,7 +288,11 @@ def _compute_person_facts(
             key=lambda c: (c.due_date_iso or c.due_date_text or "", c.id),
         )
         delivered = sorted(
-            (ItemFact(item_id=item.id, title=item.title) for item in their_items if item.status == "done"),
+            (
+                ItemFact(item_id=item.id, title=item.title)
+                for item in their_items
+                if item.status == "done" and (delivered_since is None or item.done_at is None or item.done_at >= delivered_since)
+            ),
             key=lambda fact: fact.item_id,
         )
         blocked = sorted(
@@ -343,10 +359,13 @@ def compute_morning_brief_facts(snapshot: ProjectSnapshot) -> MorningBriefFacts:
     as_of_date = parse_moment(snapshot.taken_at).astimezone(ZoneInfo(snapshot.timezone)).date().isoformat()
     commit_counts, automated, author_notes = _commits_by_person(snapshot)
     names = _person_names(snapshot)
+    sprint = _resolve_sprint_scope(snapshot, as_of_date)
+    delivered_since = _delivered_since(snapshot, sprint, as_of_date)
     return MorningBriefFacts(
         as_of=snapshot.taken_at,
-        sprint=_resolve_sprint_scope(snapshot, as_of_date),
-        people=_compute_person_facts(snapshot, commit_counts, names),
+        sprint=sprint,
+        delivered_since=delivered_since,
+        people=_compute_person_facts(snapshot, commit_counts, names, delivered_since),
         blockers=_compute_blocker_facts(snapshot, names),
         unreferenced_commits=_unreferenced_commits(snapshot, names),
         unassigned=sorted(

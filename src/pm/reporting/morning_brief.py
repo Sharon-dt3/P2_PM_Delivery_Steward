@@ -524,7 +524,7 @@ def _render_brief(facts: MorningBriefFacts, sections: dict[str, list[FactualLine
 
         for label, section_key, refs in (
             ("Committed", "committed", committed_refs),
-            ("Delivered", "delivered", delivered_refs),
+            (f"Delivered since {facts.delivered_since}" if facts.delivered_since else "Delivered", "delivered", delivered_refs),
             ("Pending", "pending", pending_refs),
             ("Blocked", "blocked", blocked_refs),
         ):
@@ -573,12 +573,16 @@ def _render_brief(facts: MorningBriefFacts, sections: dict[str, list[FactualLine
     parts.append("## Blockers")
     blocker_lines = sorted(sections["blockers"], key=_order_key("blockers", facts))
     grounded_refs = {line.message_id for line in blocker_lines}
-    if blocker_lines or section_facts["blockers"]:
+    covered = {blocker.related_item_id for blocker in facts.blockers if blocker.related_item_id}
+    # Blocked in the tracker and owned by nobody: no person's section holds them, and a risk entry may not name them. Said here, in a line worded by code.
+    unowned = [u for u in facts.unassigned if u.status == "blocked" and u.item_id not in covered]
+    if blocker_lines or section_facts["blockers"] or unowned:
         for line in blocker_lines:
             parts.append(f"- {_identified(line, facts)}")
         for fact in section_facts["blockers"]:  # facts.blockers' own severity order
             if fact.reference_id not in grounded_refs:
                 parts.append(f"- {fact.detail} {_AS_RECORDED}")
+        parts += [f"- {u.item_id} ({u.title}): blocked in the tracker, and nobody is assigned." for u in unowned]
     else:
         parts.append("- none.")
 

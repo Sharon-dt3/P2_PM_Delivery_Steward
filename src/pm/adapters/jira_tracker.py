@@ -312,6 +312,10 @@ class JiraTracker(Tracker):
         if status == "blocked":
             into_blocked = [m for m in moves if m.to_status == "blocked"]
             blocked_since = self._day(parse_jira_time(into_blocked[-1].changed_at)) if into_blocked else self._day(created)
+        done_at = None
+        if status == "done":
+            into_done = [m for m in moves if m.to_status == "done"]
+            done_at = self._day(parse_jira_time(into_done[-1].changed_at)) if into_done else self._day(created)  # an item that was never moved was created done
         assignee = fields.get("assignee")
         item = TrackerItem(
             id=key,
@@ -323,6 +327,7 @@ class JiraTracker(Tracker):
             blocked_since=blocked_since,
             source_message_id=None,
             status_label=jira_status,
+            done_at=done_at,
         )
         return item, moves
 

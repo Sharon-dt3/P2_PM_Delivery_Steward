@@ -61,6 +61,15 @@ Three or more items making the **same single move for the same owner** are one l
 RDR-130, RDR-131, RDR-132. Owner: unassigned.` Each item is still grounded on its own line first; the grouped line is assembled by code from those facts, so every item is named exactly once. An item
 that moved more than once, or whose change is not a status move, is never grouped, and fewer than three identical moves keep one line each.
 
+## "Delivered" has a time limit, and unowned blocked items are Blockers
+
+A tracker that says when an item became done (Jira does: the day it last moved into a done status, in the project's timezone) limits **Delivered** to items done on or after the start of the
+current sprint, or in the last 7 days when no sprint is current; the brief then labels it `Delivered since 2026-10-26`. A tracker that does not say (the mock) is not limited, as before, and
+an item whose done date is unknown is never hidden on a guess.
+
+A blocked item **nobody owns** is not in anyone's section, so it is also said under **Blockers**: `RSA-91 (title): blocked in the tracker, and nobody is assigned.` It is not repeated if a risk entry
+already names it, and it stays in the breakdown of items nobody owns.
+
 ## Open items nobody owns, in the morning brief
 
 On Jira there can be many (RSA alone has 78). Five or fewer are one line each, as before. More are **broken down by status with a count**, blocked first, then in progress, in review, backlog and any

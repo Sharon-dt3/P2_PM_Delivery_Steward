@@ -70,6 +70,7 @@ class NormalizedItem(BaseModel):
     blocked_since: str | None = None
     source_message_id: str | None = None
     status_label: str | None = None  # the tracker's own name for the status, when it has one (see TrackerItem.status_label)
+    done_at: str | None = None  # the date the item became done, when the tracker knows it (see TrackerItem.done_at)
 
 
 class ChannelSnapshot(BaseModel):
@@ -110,6 +111,7 @@ def normalize_item(item: TrackerItem) -> NormalizedItem:
         blocked_since=item.blocked_since,
         source_message_id=item.source_message_id,
         status_label=item.status_label,
+        done_at=item.done_at,
     )
 
 

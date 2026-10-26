@@ -55,6 +55,7 @@ class TrackerItem(BaseModel):
     blocked_since: str | None = None
     source_message_id: str | None = None
     status_label: str | None = None  # the tracker's own name for the status when it has one (Jira: "In Discovery"); None for the mock. `status` is P2's word for it.
+    done_at: str | None = None  # ISO date the item became done, for an item that is done and a tracker that knows it (Jira); None otherwise, and then it is never filtered by date
 
 
 class ItemComment(BaseModel):

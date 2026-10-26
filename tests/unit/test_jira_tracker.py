@@ -782,3 +782,25 @@ def test_names_come_from_the_latest_read_not_from_people_who_used_to_own_somethi
     fake.issues[0] = issue("RSA-1", assignee="b", assignee_name="Bob")  # the item changed hands
     now["t"] = 61.0
     assert [p.id for p in t.list_assignees()] == ["b"]
+
+
+# ---- when an item became done
+
+
+def test_a_done_item_knows_the_day_it_became_done_in_the_projects_timezone():
+    histories = [move(stamp(3), "To Do", "Code Review"), move(stamp(8, "23:30", "-0400"), "Code Review", "Closed")]
+    assert tracker(FakeJira([issue("RSA-1", "Closed", histories=histories)])).get_item("RSA-1").done_at == "2026-10-09"  # 23:30 New York on the 8th is the 9th in Colombo
+
+
+def test_an_item_that_became_done_twice_is_done_since_the_last_time():
+    histories = [move(stamp(3), "To Do", "Done"), move(stamp(5), "Done", "In Progress"), move(stamp(9), "In Progress", "Done")]
+    assert tracker(FakeJira([issue("RSA-1", "Done", histories=histories)])).get_item("RSA-1").done_at == "2026-10-09"
+
+
+def test_an_item_that_was_never_moved_but_is_done_was_done_when_it_was_created():
+    assert tracker(FakeJira([issue("RSA-1", "Done", created=stamp(2))])).get_item("RSA-1").done_at == "2026-10-02"
+
+
+def test_an_item_that_is_not_done_has_no_done_date_even_if_it_was_done_before():
+    histories = [move(stamp(3), "To Do", "Done"), move(stamp(5), "Done", "In Progress")]
+    assert tracker(FakeJira([issue("RSA-1", "In Progress", histories=histories)])).get_item("RSA-1").done_at is None
