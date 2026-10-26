@@ -8,6 +8,8 @@ dependencies = [
     "pydantic>=2.13.5",
     "pyyaml>=6.0.3",
     "python-dotenv>=1.2.3",
+    # The Jira tracker (pm.adapters.jira_tracker) talks to Jira Cloud over HTTPS. It was already installed through p1 and spine; declared here because P2 uses it directly.
+    "httpx>=0.27",
     # PM-04 (D11, master plan): the chat dependency -- reading channel
     # messages and posting nudges/escalations/digests -- is satisfied by
     # P1's own adapters.factory (get_teams_reader, get_teams_publisher)
