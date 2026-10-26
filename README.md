@@ -39,7 +39,7 @@ D11 is fully built:
   a smoke test confirming the cross-repo path dependencies on `p1` and
   `spine` actually import.
 - **Seed data** (`src/pm/seed/build.py`): 30 tracker items across 2
-  sprints, 6 assignees, 43 commits, a 3-entry risk log, 8 delivery
+  sprints, 7 assignees (two with similar names), 43 commits, a 3-entry risk log, 8 delivery
   commitments (some overdue), and 2 P1 `OutcomeRecord`s (one
   `allowlisted=False`), plus the ten planted difficulties from PM-03,
   each a real, queryable property of the data -- named with the entity

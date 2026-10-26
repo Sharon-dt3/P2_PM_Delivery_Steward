@@ -10,10 +10,10 @@ pydantic-model-for-data / mock-and-real-implementations-behind-it
 convention P1 itself uses (see e.g.
 packages/spine/src/spine/adapters/teams_reader.py).
 
-TrackerMock is the only implementation so far, over this repo's own
-seeded fixture (PM-01/02, src/pm/seed/build.py). A real tracker's HTTP
-client would sit behind this same interface later without any caller
-needing to change.
+TrackerMock is the implementation over this repo's own seeded fixture
+(PM-01/02, src/pm/seed/build.py). JiraTracker (pm.adapters.jira_tracker)
+is the real one, read-only, over Jira Cloud. pm.adapters.tracker_factory
+picks between them (PM_TRACKER=mock|jira), so no caller needs to change.
 
 The master plan's own edge cases for this adapter, and where each one
 is actually exercised:
