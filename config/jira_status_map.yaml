@@ -3,9 +3,12 @@
 # (it is never filed under the nearest status, and Jira's own To Do / In Progress / Done categories are not used to guess).
 # Matching ignores case and spaces around the name and nothing else. A name may appear under one status only.
 # Edit this to match DT3's real workflow; scripts/check_jira_tracker.py lists every status in use and says which ones this table does not cover.
+#
+# Decided 2026-10-26 for DT3's workflow: In Discovery is in progress, Testing is in review, Parked is blocked.
+# DT3's other statuses (Idea, In Analysis, Drafted, In Refinement, Ready) are deliberately NOT listed yet: they show as UNMAPPED until someone decides what they mean.
 statuses:
   backlog: ["To Do", "Backlog", "Open"]
-  in_progress: ["In Progress"]
-  in_review: ["In Review", "Code Review"]
-  blocked: ["Blocked"]
+  in_progress: ["In Progress", "In Discovery"]
+  in_review: ["In Review", "Code Review", "Testing"]
+  blocked: ["Blocked", "Parked"]
   done: ["Done", "Closed"]

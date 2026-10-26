@@ -36,8 +36,9 @@ P2 knows five statuses: `backlog`, `in_progress`, `blocked`, `in_review`, `done`
 value. It is never filed under the nearest status, and Jira's own categories (To Do, In Progress, Done) are not used to guess. The same table is applied to the
 history, so an item rebuilt "as it stood this morning" uses the same words as today's.
 
-DT3's real RSA project uses `Done`, `To Do`, `In Discovery`, `Testing` and `Parked`. The default table maps only `Done` and `To Do`, so the other three show as
-UNMAPPED until someone who knows the workflow decides what they mean (for example whether `In Discovery` is `in_progress`) and adds them to the table.
+DT3's real RSA project uses `Done`, `To Do`, `In Discovery`, `Testing` and `Parked`, and the table maps all five (decided 2026-10-26: `In Discovery` is in progress, `Testing` is
+in review, `Parked` is blocked). DT3's other statuses (`Idea`, `In Analysis`, `Drafted`, `In Refinement`, `Ready`) are deliberately not listed, so they show as UNMAPPED until
+someone who knows the workflow decides what they mean and adds them to the table. `scripts/check_jira_tracker.py` lists every status in use and says which ones the table does not cover.
 
 ## What each P2 operation reads
 

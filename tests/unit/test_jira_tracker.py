@@ -184,6 +184,14 @@ def test_the_default_table_loads_and_names_each_of_the_five():
     assert {table.apply(n) for n in ("To Do", "In Progress", "In Review", "Blocked", "Done")} == CANONICAL_STATUSES
 
 
+def test_dt3s_decided_mapping_is_in_the_default_table():
+    """Decided 2026-10-26: In Discovery is in progress, Testing is in review, Parked is blocked. Idea, In Analysis, Drafted, In Refinement and Ready stay unmapped."""
+    table = StatusMap.from_file(DEFAULT_STATUS_MAP_PATH)
+    assert (table.apply("In Discovery"), table.apply("Testing"), table.apply("Parked")) == ("in_progress", "in_review", "blocked")
+    for undecided in ("Idea", "In Analysis", "Drafted", "In Refinement", "Ready"):
+        assert not table.is_mapped(undecided) and table.apply(undecided) == undecided
+
+
 def test_a_table_file_without_a_statuses_section_is_refused(tmp_path):
     path = tmp_path / "map.yaml"
     path.write_text("nope: 1\n")
@@ -593,14 +601,14 @@ def test_the_script_reports_items_statuses_and_which_statuses_the_table_does_not
     for name in ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN", "PM_JIRA_PROJECTS"):
         monkeypatch.delenv(name, raising=False)
     script = _script()
-    fake = FakeJira([issue("RSA-1", "Done", sprints=[sprint(7)]), issue("RSA-2", "In Discovery", histories=[move(stamp(3), "To Do", "In Discovery")])], board_sprints={1: [sprint(7)]}, people=[{"accountId": "a", "displayName": "Ann"}])
+    fake = FakeJira([issue("RSA-1", "Done", sprints=[sprint(7)]), issue("RSA-2", "Idea", histories=[move(stamp(3), "To Do", "Idea")])], board_sprints={1: [sprint(7)]}, people=[{"accountId": "a", "displayName": "Ann"}])
     monkeypatch.setattr(script, "JiraTracker", lambda s: JiraTracker(s, transport=httpx.MockTransport(fake), sleep=lambda x: None))
     assert script.main(["--env-file", str(env)]) == 0
     out = capsys.readouterr().out
     assert "2 items, 1 sprints, 1 people" in out
     assert "'Done'" in out and "-> done" in out
-    assert "'In Discovery'" in out and "UNMAPPED" in out and "1 of 2 items are in a status the table does not map" in out
-    assert "backlog -> In Discovery" in out and "super-secret-token" not in out  # the history uses the mapped word for To Do, and the raw one for the unmapped status
+    assert "'Idea'" in out and "UNMAPPED" in out and "1 of 2 items are in a status the table does not map" in out
+    assert "backlog -> Idea" in out and "super-secret-token" not in out  # the history uses the mapped word for To Do, and the raw one for the unmapped status
 
 
 # ---- pinned after a mutation check found these unpinned
