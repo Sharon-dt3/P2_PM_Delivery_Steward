@@ -686,3 +686,42 @@ def test_a_star_cannot_be_mixed_with_project_keys():
     with pytest.raises(JiraError, match="cannot be combined"):
         JiraTrackerSettings.from_env({**ENV, "PM_JIRA_PROJECTS": "*, RSA"})
     assert JiraTrackerSettings.from_env({**ENV, "PM_JIRA_PROJECTS": "*"}).projects == ("*",)
+
+
+# ---- asking about one item does not read the whole project
+
+
+def test_asking_about_one_item_reads_that_issue_only_and_not_every_issue_in_the_project():
+    fake = FakeJira([issue(f"RSA-{n}") for n in range(1, 6)])
+    t = tracker(fake)
+    t.get_item("RSA-3")
+    paths = [r.url.path for r in fake.requests]
+    assert "/rest/api/3/search/jql" not in paths and "/rest/api/3/issue/RSA-3" in paths
+
+
+def test_a_second_question_about_the_same_item_inside_the_cache_time_does_not_ask_jira_again():
+    fake = FakeJira([issue("RSA-1", histories=[move(stamp(3), "To Do", "Done")])])
+    t = tracker(fake)
+    t.get_item("RSA-1"), t.list_transitions("RSA-1"), t.get_item("RSA-1")
+    assert sum(r.url.path == "/rest/api/3/issue/RSA-1" for r in fake.requests) == 1
+
+
+def test_a_single_item_is_read_again_after_the_cache_time():
+    fake = FakeJira([issue("RSA-1")])
+    now = {"t": 0.0}
+    t = tracker(fake, clock=lambda: now["t"], cache_seconds=60)
+    t.get_item("RSA-1")
+    now["t"] = 60.0
+    t.get_item("RSA-1")
+    assert sum(r.url.path == "/rest/api/3/issue/RSA-1" for r in fake.requests) == 2
+
+
+def test_a_whole_project_read_that_has_gone_stale_is_not_used_to_answer_about_one_item():
+    fake = FakeJira([issue("RSA-1", "To Do")])
+    now = {"t": 0.0}
+    t = tracker(fake, clock=lambda: now["t"], cache_seconds=60)
+    assert t.list_items()[0].status == "backlog"
+    fake.issues[0] = issue("RSA-1", "Done")  # it changed in Jira after the read
+    assert t.get_item("RSA-1").status == "backlog"  # inside the cache time: the earlier read is still used
+    now["t"] = 61.0
+    assert t.get_item("RSA-1").status == "done"  # after it: asked again

@@ -195,6 +195,7 @@ class JiraTracker(Tracker):
         self._sprints: tuple[float, list[Sprint]] | None = None
         self._people: tuple[float, list[Assignee]] | None = None
         self._keys: tuple[float, tuple[str, ...]] | None = None
+        self._single: dict[str, tuple[float, TrackerItem, list[TransitionRecord]]] = {}
 
     # ---- the HTTP part
 
@@ -341,18 +342,26 @@ class JiraTracker(Tracker):
                 break
         self._items, self._history, self._raw_status, self._loaded_at = items, history, raw_status, self._clock()
 
-    def _one(self, item_id: str) -> TrackerItem:
-        self._load()
-        if item_id in self._items:
-            return self._items[item_id]
+    def _fetch_one(self, item_id: str) -> tuple[TrackerItem, list[TransitionRecord]]:
+        """One item and its status history. Uses the whole-project read when that is fresh; otherwise asks Jira for this one issue only, so approving a single
+        proposal never waits for every issue in every project to be read."""
+        if self._fresh(self._loaded_at) and item_id in self._items:
+            return self._items[item_id], self._history.get(item_id, [])
+        cached = self._single.get(item_id)
+        if cached and self._fresh(cached[0]):
+            return cached[1], cached[2]
+        sprint_field = self._sprint_field_id()
+        wanted = ["summary", "status", "assignee", "created", "project"] + ([sprint_field] if sprint_field else [])
         try:
-            sprint_field = self._sprint_field_id()
-            raw = self._get(f"/rest/api/3/issue/{item_id}", {"expand": "changelog", "fields": ",".join(["summary", "status", "assignee", "created", "project"] + ([sprint_field] if sprint_field else []))})
+            raw = self._get(f"/rest/api/3/issue/{item_id}", {"expand": "changelog", "fields": ",".join(wanted)})
         except _NotFound:
             raise ItemNotFoundError(item_id) from None
         item, moves = self._build(raw, sprint_field)
-        self._items[item_id], self._history[item_id] = item, moves
-        return item
+        self._single[item_id] = (self._clock(), item, moves)
+        return item, moves
+
+    def _one(self, item_id: str) -> TrackerItem:
+        return self._fetch_one(item_id)[0]
 
     # ---- the Tracker interface
 
@@ -391,8 +400,7 @@ class JiraTracker(Tracker):
         return sorted(comments, key=lambda c: (c.created_at, c.id))
 
     def list_transitions(self, item_id: str) -> list[TransitionRecord]:
-        self._one(item_id)
-        return list(self._history.get(item_id, []))
+        return list(self._fetch_one(item_id)[1])
 
     def list_sprints(self) -> list[Sprint]:
         if self._sprints and self._fresh(self._sprints[0]):
