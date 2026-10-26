@@ -424,6 +424,39 @@ def _identified(line: FactualLine, facts: MorningBriefFacts) -> str:
     return f"{severity}{risk}{line.text}"
 
 
+UNASSIGNED_FLAT_MAX = 5  # this many or fewer open items nobody owns are listed one by one, as they always were
+UNASSIGNED_LINES_MAX = 100  # a longer list is broken down by status and every item is listed, until this many lines; the rest are counted, never silently dropped
+_UNASSIGNED_ORDER = ("blocked", "in_progress", "in_review", "backlog", "UNMAPPED")
+_UNASSIGNED_LABELS = {"blocked": "Blocked", "in_progress": "In progress", "in_review": "In review", "backlog": "Backlog"}
+
+
+def _unassigned_lines(items: list) -> list[str]:
+    """The open items nobody owns, written by code from the recorded facts. A few are one line each. More than UNASSIGNED_FLAT_MAX are broken down by status with a count,
+    blocked first (the ones that need someone soonest), every item listed with its title; an UNMAPPED status keeps its raw value. Only a list longer than
+    UNASSIGNED_LINES_MAX lines is cut, and the cut says how many are not listed."""
+    def flat(u) -> str:
+        return f"- {u.item_id} ({u.title}): nobody is assigned; status {u.status}" + (f" (the tracker says {u.raw_status!r})" if u.status == "UNMAPPED" else "") + "."
+
+    if len(items) <= UNASSIGNED_FLAT_MAX:
+        return [flat(u) for u in items]
+    groups: dict[tuple[str, str], list] = {}
+    for u in items:
+        groups.setdefault((u.status, u.raw_status if u.status == "UNMAPPED" else ""), []).append(u)
+    ordered = sorted(groups, key=lambda key: (_UNASSIGNED_ORDER.index(key[0]) if key[0] in _UNASSIGNED_ORDER else len(_UNASSIGNED_ORDER), key[1]))
+    lines = [f"{len(items)} open items have nobody assigned, by status:"]
+    room = UNASSIGNED_LINES_MAX
+    for key in ordered:
+        members = groups[key]
+        label = _UNASSIGNED_LABELS.get(key[0]) or f"UNMAPPED (the tracker says {key[1]!r})"
+        lines.append(f"**{label} ({len(members)})**")
+        shown = members[: max(room, 0)]
+        lines += [f"- {u.item_id} ({u.title})." for u in shown]
+        room -= len(shown)
+        if len(shown) < len(members):
+            lines.append(f"- and {len(members) - len(shown)} more are not listed here, to keep this message short.")
+    return lines
+
+
 def _render_brief(facts: MorningBriefFacts, sections: dict[str, list[FactualLine]]) -> str:
     """Deterministic assembly of the grounded lines into the final brief
     text -- no model call happens here. A fact whose line was dropped for
@@ -517,8 +550,7 @@ def _render_brief(facts: MorningBriefFacts, sections: dict[str, list[FactualLine
     if facts.unassigned:
         # Computed in code, never worded by a model: each line is the recorded fact, and cites the item it is about.
         parts.append("## Nobody is assigned")
-        parts += [f"- {u.item_id} ({u.title}): nobody is assigned; status {u.status}"
-                  + (f" (the tracker says {u.raw_status!r})" if u.status == "UNMAPPED" else "") + "." for u in facts.unassigned]
+        parts += _unassigned_lines(facts.unassigned)
         parts.append("")
 
     if facts.author_notes:

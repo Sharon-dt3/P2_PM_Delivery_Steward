@@ -61,6 +61,12 @@ Three or more items making the **same single move for the same owner** are one l
 RDR-130, RDR-131, RDR-132. Owner: unassigned.` Each item is still grounded on its own line first; the grouped line is assembled by code from those facts, so every item is named exactly once. An item
 that moved more than once, or whose change is not a status move, is never grouped, and fewer than three identical moves keep one line each.
 
+## Open items nobody owns, in the morning brief
+
+On Jira there can be many (RSA alone has 78). Five or fewer are one line each, as before. More are **broken down by status with a count**, blocked first, then in progress, in review, backlog and any
+UNMAPPED status (with its raw value), and **every item is listed** with its title and, with the links below, a link to its Jira page. Only a list longer than 100 lines is cut, and the cut says how
+many are not listed. The lines are written by code from the recorded facts; no model words them.
+
 ## Links in P2's posts
 
 With `PM_TRACKER=jira`, every item id in a post is written as a link to its Jira page: `[RSA-12](https://yourcompany.atlassian.net/browse/RSA-12)`. This applies to the tracker-changes
