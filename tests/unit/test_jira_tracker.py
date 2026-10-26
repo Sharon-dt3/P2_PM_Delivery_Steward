@@ -50,13 +50,13 @@ def move(when, before, after):
     return {"created": when, "items": [{"field": "status", "fromString": before, "toString": after}]}
 
 
-def issue(key, status="To Do", title="A thing", assignee=None, created=None, sprints=None, histories=(), total=None, category="new"):
+def issue(key, status="To Do", title="A thing", assignee=None, created=None, sprints=None, histories=(), total=None, category="new", assignee_name=None):
     return {
         "key": key,
         "fields": {
             "summary": title,
             "status": {"name": status, "statusCategory": {"key": category}},
-            "assignee": {"accountId": assignee} if assignee else None,
+            "assignee": ({"accountId": assignee, **({"displayName": assignee_name} if assignee_name else {})}) if assignee else None,
             "created": created or stamp(1),
             "project": {"key": key.split("-")[0]},
             SPRINT_FIELD: sprints,
@@ -744,3 +744,41 @@ def test_jiras_own_status_names_travel_with_an_item_and_with_each_move_of_its_hi
 def test_an_unlisted_status_has_the_same_name_as_its_label():
     item = tracker(FakeJira([issue("RSA-1", "Waiting on vendor")])).get_item("RSA-1")
     assert item.status == item.status_label == "Waiting on vendor"
+
+
+# ---- the roster names every person who owns an item
+
+
+def test_a_person_who_owns_an_item_but_is_not_assignable_is_on_the_roster_with_the_name_jira_shows_on_the_item():
+    fake = FakeJira([issue("RSA-1", assignee="gone-1", assignee_name="Former Colleague"), issue("RSA-2", assignee="a", assignee_name="Ann")], people=[{"accountId": "a", "displayName": "Ann"}])
+    assert [(p.id, p.display_name) for p in tracker(fake).list_assignees()] == [("a", "Ann"), ("gone-1", "Former Colleague")]
+
+
+def test_an_assignable_person_who_owns_nothing_is_still_on_the_roster():
+    fake = FakeJira([issue("RSA-1", assignee="a", assignee_name="Ann")], people=[{"accountId": "a", "displayName": "Ann"}, {"accountId": "b", "displayName": "Bob"}])
+    assert [p.id for p in tracker(fake).list_assignees()] == ["a", "b"]
+
+
+def test_a_person_in_both_lists_is_named_as_the_assignable_list_names_them_once():
+    fake = FakeJira([issue("RSA-1", assignee="a", assignee_name="Old Name"), issue("RSA-2", assignee="a", assignee_name="Old Name")], people=[{"accountId": "a", "displayName": "New Name"}])
+    assert [(p.id, p.display_name) for p in tracker(fake).list_assignees()] == [("a", "New Name")]
+
+
+def test_an_owner_jira_gives_no_name_for_is_not_invented_a_name():
+    fake = FakeJira([issue("RSA-1", assignee="nameless")], people=[])
+    assert tracker(fake).list_assignees() == []
+
+
+def test_an_app_or_inactive_account_that_is_not_assignable_but_owns_an_item_is_still_named_by_the_item():
+    fake = FakeJira([issue("RSA-1", assignee="bot", assignee_name="Automation")], people=[{"accountId": "bot", "displayName": "Automation", "accountType": "app", "active": True}])
+    assert [(p.id, p.display_name) for p in tracker(fake).list_assignees()] == [("bot", "Automation")]
+
+
+def test_names_come_from_the_latest_read_not_from_people_who_used_to_own_something():
+    fake = FakeJira([issue("RSA-1", assignee="a", assignee_name="Ann")])
+    now = {"t": 0.0}
+    t = tracker(fake, clock=lambda: now["t"], cache_seconds=60)
+    assert [p.id for p in t.list_assignees()] == ["a"]
+    fake.issues[0] = issue("RSA-1", assignee="b", assignee_name="Bob")  # the item changed hands
+    now["t"] = 61.0
+    assert [p.id for p in t.list_assignees()] == ["b"]

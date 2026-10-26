@@ -51,7 +51,7 @@ P2 statuses is reported with Jira's own names, then P2's: `RDR-128 moved from In
 | `list_transitions` | the issue's status changes, with timestamps (the full changelog is read when the search returns only part of it) |
 | `list_comments` | `GET /rest/api/3/issue/{key}/comment`, rich text flattened to plain text |
 | `list_sprints` | the Agile API: `GET /rest/agile/1.0/board` and `/board/{id}/sprint` |
-| `list_assignees` | `GET /rest/api/3/user/assignable/multiProjectSearch` (people only; apps and inactive accounts are left out) |
+| `list_assignees` | `GET /rest/api/3/user/assignable/multiProjectSearch` (people only; apps and inactive accounts are left out), **plus every person who owns an item, by the name Jira shows on the item**, so nobody who owns work appears in a post as a raw account id. An owner Jira gives no name for is not guessed at. |
 
 Jira is asked for the same thing at most once a minute per process, so the jobs do not each re-read the project.
 

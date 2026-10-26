@@ -191,6 +191,7 @@ class JiraTracker(Tracker):
         self._items: dict[str, TrackerItem] = {}
         self._history: dict[str, list[TransitionRecord]] = {}
         self._raw_status: dict[str, str] = {}
+        self._owner_names: dict[str, str] = {}  # account id -> the name Jira shows on the items that person owns, from the latest whole-project read
         self._sprint_field: str | None | bool = False  # False: not looked up yet
         self._sprints: tuple[float, list[Sprint]] | None = None
         self._people: tuple[float, list[Assignee]] | None = None
@@ -335,6 +336,7 @@ class JiraTracker(Tracker):
         items: dict[str, TrackerItem] = {}
         history: dict[str, list[TransitionRecord]] = {}
         raw_status: dict[str, str] = {}
+        owner_names: dict[str, str] = {}
         token = None
         while True:
             params: dict[str, Any] = {"jql": jql, "fields": ",".join(fields), "expand": "changelog", "maxResults": PAGE}
@@ -347,10 +349,13 @@ class JiraTracker(Tracker):
                 item, moves = self._build(raw, sprint_field)
                 items[item.id], history[item.id] = item, moves
                 raw_status[item.id] = str((raw["fields"].get("status") or {}).get("name") or "")
+                owner = raw["fields"].get("assignee") or {}
+                if owner.get("accountId") and str(owner.get("displayName") or "").strip():
+                    owner_names[owner["accountId"]] = str(owner["displayName"]).strip()
             token = data.get("nextPageToken")
             if data.get("isLast", True) or not token:
                 break
-        self._items, self._history, self._raw_status, self._loaded_at = items, history, raw_status, self._clock()
+        self._items, self._history, self._raw_status, self._owner_names, self._loaded_at = items, history, raw_status, owner_names, self._clock()
 
     def _fetch_one(self, item_id: str) -> tuple[TrackerItem, list[TransitionRecord]]:
         """One item and its status history. Uses the whole-project read when that is fresh; otherwise asks Jira for this one issue only, so approving a single
@@ -434,13 +439,16 @@ class JiraTracker(Tracker):
         return list(result)
 
     def list_assignees(self) -> list[Assignee]:
+        """Everyone P2 may need to name: the people Jira lists as assignable in these projects, and every person who owns an item, by the name Jira shows on the item. The second
+        group matters because someone can own an item without being assignable (a former colleague, or an account without that permission); without it P2 would show their raw
+        account id. A person in both groups is named as the assignable list names them. An owner Jira gives no name for is not guessed at."""
         if self._people and self._fresh(self._people[0]):
             return list(self._people[1])
+        self._load()
         people = self._pages("/rest/api/3/user/assignable/multiProjectSearch", "values", {"projectKeys": ",".join(self.project_keys())})
-        result = sorted(
-            (Assignee(id=p["accountId"], display_name=str(p["displayName"])) for p in people if p.get("accountType", "atlassian") == "atlassian" and p.get("active", True)),
-            key=lambda a: a.id,
-        )
+        named = dict(self._owner_names)
+        named.update({p["accountId"]: str(p["displayName"]) for p in people if p.get("accountType", "atlassian") == "atlassian" and p.get("active", True)})
+        result = sorted((Assignee(id=account, display_name=name) for account, name in named.items()), key=lambda a: a.id)
         self._people = (self._clock(), result)
         return list(result)
 
