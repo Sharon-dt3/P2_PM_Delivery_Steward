@@ -36,9 +36,12 @@ P2 knows five statuses: `backlog`, `in_progress`, `blocked`, `in_review`, `done`
 value. It is never filed under the nearest status, and Jira's own categories (To Do, In Progress, Done) are not used to guess. The same table is applied to the
 history, so an item rebuilt "as it stood this morning" uses the same words as today's.
 
-DT3's real RSA project uses `Done`, `To Do`, `In Discovery`, `Testing` and `Parked`, and the table maps all five (decided 2026-10-26: `In Discovery` is in progress, `Testing` is
-in review, `Parked` is blocked). DT3's other statuses (`Idea`, `In Analysis`, `Drafted`, `In Refinement`, `Ready`) are deliberately not listed, so they show as UNMAPPED until
-someone who knows the workflow decides what they mean and adds them to the table. `scripts/check_jira_tracker.py` lists every status in use and says which ones the table does not cover.
+DT3's mapping (decided 2026-10-26 and 2026-10-27): `In Discovery` is in progress, `Testing` is in review, `Parked` is blocked, and `Idea`, `In Analysis`, `Drafted`, `In Refinement` and `Ready`
+are backlog (the stages before work starts). Anything else DT3 adds later shows as UNMAPPED until it is added to the table. `scripts/check_jira_tracker.py` lists every status in use and says
+which ones the table does not cover.
+
+Because those five and `To Do` are all backlog, a move between two of them (`Idea` to `Ready`) is not a change in P2's five-status view and is not reported. A move between different
+P2 statuses is reported with Jira's own names, then P2's: `RDR-128 moved from In Discovery to Drafted (in_progress to backlog)`.
 
 ## What each P2 operation reads
 
@@ -51,6 +54,12 @@ someone who knows the workflow decides what they mean and adds them to the table
 | `list_assignees` | `GET /rest/api/3/user/assignable/multiProjectSearch` (people only; apps and inactive accounts are left out) |
 
 Jira is asked for the same thing at most once a minute per process, so the jobs do not each re-read the project.
+
+## Grouped moves in the tracker-changes post
+
+Three or more items making the **same single move for the same owner** are one line that names them all: `5 items moved from In Discovery to Drafted (in_progress to backlog): RDR-128, RDR-129,
+RDR-130, RDR-131, RDR-132. Owner: unassigned.` Each item is still grounded on its own line first; the grouped line is assembled by code from those facts, so every item is named exactly once. An item
+that moved more than once, or whose change is not a status move, is never grouped, and fewer than three identical moves keep one line each.
 
 ## Links in P2's posts
 

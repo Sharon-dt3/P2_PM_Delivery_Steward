@@ -54,6 +54,7 @@ class TrackerItem(BaseModel):
     created_at: str  # ISO date
     blocked_since: str | None = None
     source_message_id: str | None = None
+    status_label: str | None = None  # the tracker's own name for the status when it has one (Jira: "In Discovery"); None for the mock. `status` is P2's word for it.
 
 
 class ItemComment(BaseModel):
@@ -79,6 +80,8 @@ class TransitionRecord(BaseModel):
     from_status: str
     to_status: str
     changed_at: str
+    from_label: str | None = None  # the tracker's own names for the two statuses (Jira: "In Discovery"), when it has them; the statuses above are P2's words
+    to_label: str | None = None
 
 
 class Sprint(BaseModel):

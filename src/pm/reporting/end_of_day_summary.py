@@ -47,11 +47,13 @@ from pm.reporting.morning_brief import (
     _render_facts_block,
     model_failure,
 )
+from pm.state.diff import STATUS_CHANGED
 from pm.state.moments import parse_moment
 
 logger = logging.getLogger(__name__)
 
 SUMMARY_CAPABILITY = "pm22_end_of_day_summary"
+GROUP_MIN = 3  # this many items making the same single move, for the same owner, are reported as one line listing them; fewer stay one line each
 
 SECTION_TITLES = {
     SHIPPED: "What shipped",
@@ -114,6 +116,36 @@ def _worded(item, text: str | None) -> str:
     return text if item.item_id in text else f"{item.item_id}: {text}"
 
 
+def _group_key(item) -> tuple[str, str | None] | None:
+    """What makes two changes "the same move": one single status move, worded the same, for the same owner. A change that bounced (several moves), or is not a status
+    change, is never grouped, so its own path and detail are always shown."""
+    if item.kind == STATUS_CHANGED and item.transitions_in_window == 1 and item.move:
+        return item.move, item.assignee_name
+    return None
+
+
+def _section_text(items: list, grounded: dict[str, str]) -> list[str]:
+    """The lines of one section. Each item was grounded on its own line; here, assembled by code from those same facts, GROUP_MIN or more items making the same move
+    for the same owner become one line that names them all, in the order they would have appeared. Nothing is dropped: every item is still named exactly once."""
+    groups: dict[tuple[str, str | None], list] = {}
+    for item in items:
+        key = _group_key(item)
+        if key is not None:
+            groups.setdefault(key, []).append(item)
+    lines: list[str] = []
+    written: set[tuple[str, str | None]] = set()
+    for item in items:
+        key = _group_key(item)
+        if key is not None and len(groups[key]) >= GROUP_MIN:
+            if key not in written:
+                written.add(key)
+                members = groups[key]
+                lines.append(f"- {len(members)} items moved {key[0]}: {', '.join(m.item_id for m in members)}. Owner: {key[1] or 'unassigned'}.")
+            continue
+        lines.append(f"- {_worded(item, grounded.get(_reference(item.item_id)))}")
+    return lines
+
+
 def _render(facts: EndOfDayFacts, sections: dict[str, list[FactualLine]]) -> str:
     """Deterministic assembly: no model call happens here. A change whose line was dropped for good is
     shown as the recorded fact, marked [as recorded]; "none." appears only when nothing changed in a section."""
@@ -132,7 +164,7 @@ def _render(facts: EndOfDayFacts, sections: dict[str, list[FactualLine]]) -> str
         for line in sections[key]:
             if line.message_id:
                 grounded.setdefault(line.message_id, line.text)  # one line per item, however often the model said it
-        lines = [f"- {_worded(item, grounded.get(_reference(item.item_id)))}" for item in facts.sections[key]]
+        lines = _section_text(facts.sections[key], grounded)
         parts.extend(lines or ["- none."])
         parts.append("")
     count = facts.unchanged_open_count

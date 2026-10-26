@@ -5,9 +5,10 @@
 # Edit this to match DT3's real workflow; scripts/check_jira_tracker.py lists every status in use and says which ones this table does not cover.
 #
 # Decided 2026-10-26 for DT3's workflow: In Discovery is in progress, Testing is in review, Parked is blocked.
-# DT3's other statuses (Idea, In Analysis, Drafted, In Refinement, Ready) are deliberately NOT listed yet: they show as UNMAPPED until someone decides what they mean.
+# Also decided 2026-10-27: Idea, In Analysis, Drafted, In Refinement and Ready are backlog (the stages before work starts). A move between two of them is therefore
+# not a change in P2's five-status view; the tracker-changes post names Jira's own statuses where it reports a move.
 statuses:
-  backlog: ["To Do", "Backlog", "Open"]
+  backlog: ["To Do", "Backlog", "Open", "Idea", "In Analysis", "Drafted", "In Refinement", "Ready"]
   in_progress: ["In Progress", "In Discovery"]
   in_review: ["In Review", "Code Review", "Testing"]
   blocked: ["Blocked", "Parked"]

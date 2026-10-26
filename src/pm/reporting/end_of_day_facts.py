@@ -46,6 +46,7 @@ class EodItem(BaseModel):
     before_status: str | None
     after_status: str | None
     transitions_in_window: int
+    move: str | None = None  # a status change worded with the tracker's own names, like "from In Discovery to Drafted (in_progress to backlog)"; used to group identical moves
     detail: str  # the one fact the model is asked to word, and the text shown if its wording is refused
     section: str
 
@@ -92,7 +93,7 @@ def compute_end_of_day_facts(
         sections[key].append(EodItem(
             item_id=entry.item_id, title=title, assignee_id=owner_id, assignee_name=owner, kind=entry.kind,
             before_status=entry.before_status, after_status=entry.after_status,
-            transitions_in_window=entry.transitions_in_window, detail=detail, section=key,
+            transitions_in_window=entry.transitions_in_window, move=entry.move, detail=detail, section=key,
         ))
     changed = {entry.item_id for entry in delta.items}
     unchanged_open = sum(1 for item in after.items if item.status not in ("done", UNMAPPED) and item.id not in changed)

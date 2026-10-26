@@ -290,7 +290,11 @@ class JiraTracker(Tracker):
             for change in history.get("items", []):
                 if change.get("field") == "status":
                     before, after = str(change.get("fromString") or ""), str(change.get("toString") or "")
-                    moves.append(TransitionRecord(item_id=key, from_status=self._s.status_map.apply(before), to_status=self._s.status_map.apply(after), changed_at=when))
+                    moves.append(
+                        TransitionRecord(
+                            item_id=key, from_status=self._s.status_map.apply(before), to_status=self._s.status_map.apply(after), changed_at=when, from_label=before, to_label=after
+                        )
+                    )
         return moves
 
     def _build(self, raw: dict[str, Any], sprint_field: str | None) -> tuple[TrackerItem, list[TransitionRecord]]:
@@ -300,7 +304,8 @@ class JiraTracker(Tracker):
         if changelog.get("total", len(histories)) > len(histories):  # the search returns only part of a long history; the full one is read separately
             histories = self._pages(f"/rest/api/3/issue/{key}/changelog", "values")
         moves = self._history_of(key, histories)
-        status = self._s.status_map.apply(str((fields.get("status") or {}).get("name") or ""))
+        jira_status = str((fields.get("status") or {}).get("name") or "")
+        status = self._s.status_map.apply(jira_status)
         created = parse_jira_time(fields["created"])
         blocked_since = None
         if status == "blocked":
@@ -316,6 +321,7 @@ class JiraTracker(Tracker):
             created_at=self._day(created),
             blocked_since=blocked_since,
             source_message_id=None,
+            status_label=jira_status,
         )
         return item, moves
 

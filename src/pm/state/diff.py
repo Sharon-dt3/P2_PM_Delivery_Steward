@@ -51,6 +51,10 @@ class ItemDelta(BaseModel):
     # PM-31: the tracker's own value, set only when the normalised status is UNMAPPED, so a status the tracker does not map is never reported without it
     before_raw: str | None = None
     after_raw: str | None = None
+    # The tracker's own names for the two statuses (Jira: "In Discovery"), when it has them, and the move worded with them. None for the mock tracker.
+    before_label: str | None = None
+    after_label: str | None = None
+    move: str | None = None  # for a status change: "from In Discovery to Drafted (in_progress to backlog)", the words that follow "moved"
     transitions_in_window: int = 0
     # Set only when the item's owner differs between the two snapshots, on
     # any kind of delta: a status change or a flap can also be a handover.
@@ -90,6 +94,26 @@ def _status_as_of(history: list[TransitionRecord], moment: datetime, *, fallback
         if _parse_moment(record.changed_at) <= moment:
             status = record.to_status
     return status
+
+
+def _label_as_of(history: list[TransitionRecord], moment: datetime, *, fallback: str | None) -> str | None:
+    """The tracker's own name for the item's status as of `moment`, found the same way as _status_as_of; None when the tracker gives no names."""
+    label = history[0].from_label if history else fallback
+    for record in history:
+        if _parse_moment(record.changed_at) <= moment:
+            label = record.to_label
+    return label
+
+
+def _move_phrase(before_status: str, after_status: str, raws: dict, before_label: str | None, after_label: str | None) -> str:
+    """The words after "moved". With the tracker's own names it says what the tracker says ("from In Discovery to Drafted") and, when P2's word differs, P2's too
+    ("(in_progress to backlog)"). Without them it is P2's own statuses, as it always was."""
+    if before_label and after_label:
+        phrase = f"from {before_label} to {after_label}"
+        if not (before_status == after_status == UNMAPPED) and (before_label, after_label) != (before_status, after_status):
+            phrase += f" ({before_status} to {after_status})"
+        return phrase
+    return f"from {_shown(before_status, raws['before_raw'])} to {_shown(after_status, raws['after_raw'])}"
 
 
 def compute_delta(before: ProjectSnapshot, after: ProjectSnapshot, tracker: Tracker) -> SnapshotDelta:
@@ -141,6 +165,8 @@ def compute_delta(before: ProjectSnapshot, after: ProjectSnapshot, tracker: Trac
         before_raw = _status_as_of(history, window_start, fallback=before_item.status)
         after_raw = _status_as_of(history, window_end, fallback=after_item.status)
         before_status, after_status = _normalize(before_raw), _normalize(after_raw)
+        before_label = _label_as_of(history, window_start, fallback=before_item.status_label)
+        after_label = _label_as_of(history, window_end, fallback=after_item.status_label)
         # a status the tracker does not map keeps its raw value; two different unmapped values are a real move, not "UNMAPPED to UNMAPPED, no change"
         raws = {
             "before_raw": before_raw if before_status == UNMAPPED else None,
@@ -170,7 +196,8 @@ def compute_delta(before: ProjectSnapshot, after: ProjectSnapshot, tracker: Trac
         if before_status != after_status or moved_between_unmapped:
             # More than one transition means it bounced on the way: say so,
             # with the actual path, rather than presenting it as a single move.
-            moved = f"{item_id} moved from {_shown(before_status, raws['before_raw'])} to {_shown(after_status, raws['after_raw'])}"
+            phrase = _move_phrase(before_status, after_status, raws, before_label, after_label)
+            moved = f"{item_id} moved {phrase}"
             description = (
                 f"{moved} after {len(in_window)} transitions in the window ({path})."
                 if len(in_window) > 1
@@ -183,6 +210,9 @@ def compute_delta(before: ProjectSnapshot, after: ProjectSnapshot, tracker: Trac
                     before_status=before_status,
                     after_status=after_status,
                     **raws,
+                    before_label=before_label,
+                    after_label=after_label,
+                    move=phrase,
                     transitions_in_window=len(in_window),
                     description=description + owner_note,
                     **owner,
