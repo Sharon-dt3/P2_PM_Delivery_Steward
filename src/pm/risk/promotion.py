@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from pm.adapters.tracker import TrackerMock
+from pm.adapters.tracker_factory import get_tracker
 from pm.risk.age import FROM_CREATION, BlockedAge, compute_blocked_age
 from pm.risk.gaps import BlockerGap, current_blockers, find_gaps
 from pm.risk.promotion_config import PromotionPolicy
@@ -49,7 +49,7 @@ def _transition_note(age: BlockedAge) -> str:
 
 
 def plan_promotion(snapshot: ProjectSnapshot, policy: PromotionPolicy, *, db_path) -> PromotionPlan:
-    tracker = TrackerMock(db_path=db_path)
+    tracker = get_tracker(db_path=db_path)
     as_of = parse_moment(snapshot.taken_at)
     ages: dict[str, BlockedAge] = {}
     stored: dict[str, str | None] = {}

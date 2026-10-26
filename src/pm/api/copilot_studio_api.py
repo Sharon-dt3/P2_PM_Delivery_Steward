@@ -51,7 +51,8 @@ from spine.storage.db import run_migrations
 
 from pm.adapters.risk_log import RiskNotFoundError
 from pm.adapters.teams import get_teams_publisher
-from pm.adapters.tracker import ItemNotFoundError, TrackerMock
+from pm.adapters.tracker import ItemNotFoundError
+from pm.adapters.tracker_factory import get_tracker
 from pm.api import risk_view
 from pm.approval import cards, service
 from pm.approval.audit import audit_trail
@@ -218,7 +219,7 @@ def explain_risk(body: RiskRef, _: Annotated[None, Depends(require_api_key)]) ->
         risk = CsvRiskLog(live_risk_log_path()).get_risk(body.risk_id)
     except RiskNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    tracker = TrackerMock(db_path=_db_path())
+    tracker = get_tracker(db_path=_db_path())
     item = owner = None
     if risk.related_item_id:
         try:

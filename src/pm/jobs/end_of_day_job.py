@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from spine.config.calendar import is_working_day
 
-from pm.adapters.tracker import TrackerMock
+from pm.adapters.tracker_factory import get_tracker
 from pm.approval.proposals import NOT_ATTEMPTED, propose_end_of_day_summary
 from pm.approval.service import ApprovalPolicy
 from pm.jobs.proposal_flow import propose_for_approval
@@ -99,7 +99,7 @@ def run_end_of_day_job(
 
     try:
         morning, source = _morning_snapshot(config, snapshot, local_day, db_path)
-        delta = compute_delta(morning, snapshot, TrackerMock(db_path=db_path))
+        delta = compute_delta(morning, snapshot, get_tracker(db_path=db_path))
         facts = compute_end_of_day_facts(delta, morning, snapshot, morning_source=source)
         summary = generate_end_of_day_summary(facts, gateway)
     except Exception as exc:  # noqa: BLE001 - the snapshot is already stored; a failed summary must not kill the job

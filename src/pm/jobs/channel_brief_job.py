@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 from spine.config.calendar import is_working_day
 
 from pm.adapters.risk_log import RiskLogMock
-from pm.adapters.tracker import TrackerMock
+from pm.adapters.tracker_factory import get_tracker
 from pm.approval.proposals import NOT_ATTEMPTED
 from pm.approval.service import ApprovalPolicy
 from pm.channel.batches import TrackerView, consume
@@ -118,7 +118,7 @@ def _propose_batches(record_path: Path, db_path) -> str:
     if os.environ.get(ENV_BATCHES, "1") == "0":
         return "off"
     try:
-        done = consume(record_path, TrackerView.from_adapters(TrackerMock(db_path=db_path), RiskLogMock(db_path=db_path)), db_path=db_path)
+        done = consume(record_path, TrackerView.from_adapters(get_tracker(db_path=db_path), RiskLogMock(db_path=db_path)), db_path=db_path)
     except Exception as exc:  # noqa: BLE001 - the brief is already proposed; a failure here must not take the job down
         logger.warning("channel_batches_failed error=%s: %s", type(exc).__name__, exc)
         return "error"

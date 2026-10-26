@@ -32,7 +32,7 @@ from pathlib import Path
 
 from pm.adapters.risk_log import RiskLogMock
 from pm.adapters.teams import P1_REPO_ROOT
-from pm.adapters.tracker import TrackerMock
+from pm.adapters.tracker_factory import get_tracker
 from pm.channel.record import ChannelRecord, RecordRefused, load_record, record_file
 from pm.channelbrief.commits import CommitLine, commit_lines
 from pm.commitments.outcomes import is_commitment, resolve_due
@@ -206,7 +206,7 @@ def _work_from(message_ids: set[str], db_path) -> tuple[Work, ...]:
     if not message_ids:
         return ()
     work: list[Work] = []
-    for item in TrackerMock(db_path=db_path).list_items():
+    for item in get_tracker(db_path=db_path).list_items():
         if item.source_message_id in message_ids:
             work.append(Work("tracker", item.id, item.status, item.title, item.source_message_id))
     for risk in RiskLogMock(db_path=db_path).list_risks():
@@ -222,7 +222,7 @@ def _unassigned_from(channel_id: str, directory: P1Directory, db_path) -> tuple[
     reach a real channel, and with P1's store unreadable nothing is listed rather than guessed."""
     found = [
         Work("tracker", item.id, item.status, item.title, item.source_message_id)
-        for item in TrackerMock(db_path=db_path).list_items()
+        for item in get_tracker(db_path=db_path).list_items()
         if item.assignee_id is None and item.status != "done" and item.source_message_id
         and directory.channel_of(item.source_message_id) == channel_id
     ]

@@ -1,0 +1,65 @@
+# The Jira tracker (read-only)
+
+P2 used to read its delivery tracker only from its own seeded database (`TrackerMock`). `pm.adapters.jira_tracker.JiraTracker` is the real one: it
+reads a Jira Cloud project through the same narrow `Tracker` interface, so nothing past the adapter knows Jira.
+
+**It is read-only.** It only sends GET requests. `create_item()`, `add_comment()` and `transition()` raise `TrackerReadOnlyError`, so an approved
+proposal that would write to the tracker is refused with that reason and nothing in Jira changes. Writing is a deliberate later step.
+
+## Turning it on
+
+Nothing changes until you set it. The default is the mock.
+
+```
+PM_TRACKER=jira
+JIRA_BASE_URL=https://yourcompany.atlassian.net
+JIRA_EMAIL=...            # an account that can browse the project
+JIRA_API_TOKEN=...        # an Atlassian API token; keep it in .env, never in chat
+PM_JIRA_PROJECTS=RSA      # comma-separated project keys
+# PM_JIRA_TIMEZONE=Asia/Colombo       # the project's day, used for created dates and blocked_since
+# PM_JIRA_STATUS_MAP=path/to/table.yaml   # a different status table
+```
+
+Check it first, read-only, before switching anything:
+
+```
+uv run python scripts/check_jira_tracker.py --projects RSA
+uv run python scripts/check_jira_tracker.py --projects RSA --env-file ../P3_Agents/.env   # reuse another .env for the Jira settings
+```
+
+It prints how many items P2 would see, every Jira status in use and whether the table maps it, the sprints, the roster, and one item's status history.
+
+## Statuses (PM-31)
+
+P2 knows five statuses: `backlog`, `in_progress`, `blocked`, `in_review`, `done`. A Jira status is mapped to one of them **only** by the explicit table in
+`config/jira_status_map.yaml`. A status the table does not list is passed on exactly as Jira spells it, and the snapshot shows it as **UNMAPPED** with that raw
+value. It is never filed under the nearest status, and Jira's own categories (To Do, In Progress, Done) are not used to guess. The same table is applied to the
+history, so an item rebuilt "as it stood this morning" uses the same words as today's.
+
+DT3's real RSA project uses `Done`, `To Do`, `In Discovery`, `Testing` and `Parked`. The default table maps only `Done` and `To Do`, so the other three show as
+UNMAPPED until someone who knows the workflow decides what they mean (for example whether `In Discovery` is `in_progress`) and adds them to the table.
+
+## What each P2 operation reads
+
+| P2 | Jira |
+|---|---|
+| `list_items`, `get_item` | `GET /rest/api/3/search/jql` (with the change history) and `GET /rest/api/3/issue/{key}` |
+| `list_transitions` | the issue's status changes, with timestamps (the full changelog is read when the search returns only part of it) |
+| `list_comments` | `GET /rest/api/3/issue/{key}/comment`, rich text flattened to plain text |
+| `list_sprints` | the Agile API: `GET /rest/agile/1.0/board` and `/board/{id}/sprint` |
+| `list_assignees` | `GET /rest/api/3/user/assignable/multiProjectSearch` (people only; apps and inactive accounts are left out) |
+
+Jira is asked for the same thing at most once a minute per process, so the jobs do not each re-read the project.
+
+## What it cannot say
+
+* An item belongs to the sprint Jira lists it in now (a carried-over item takes its active sprint, else the latest). An item in none is in the sprint `none`.
+* A sprint with no start and end date is not listed, because P2's sprint needs both.
+* `blocked_since` is the day of the latest move into a status the table maps to `blocked`; it is empty for anything not blocked now.
+* Item ids are Jira keys (`RSA-12`). P2's commit reader still looks for `PM-` ids in commit messages (`pm.adapters.code_host_git`), so commits only link to Jira
+  items once that pattern is made configurable. That is not done here.
+
+## Not yet run in production
+
+Written against Jira Cloud's documented shapes, tested against a simulated Jira (`tests/unit/test_jira_tracker.py`), and run read-only against DT3's RSA
+project with `scripts/check_jira_tracker.py`. P2's live services still use the mock until `PM_TRACKER=jira` is set.

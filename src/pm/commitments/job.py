@@ -10,7 +10,8 @@ from datetime import datetime
 from pathlib import Path
 
 from pm.adapters.teams import P1_REPO_ROOT, get_teams_publisher
-from pm.adapters.tracker import ItemNotFoundError, TrackerMock
+from pm.adapters.tracker import ItemNotFoundError
+from pm.adapters.tracker_factory import get_tracker
 from pm.approval.service import ApprovalPolicy, load_approval_policy
 from pm.commitments.followup import (
     FollowupResult,
@@ -44,7 +45,7 @@ def run_commitment_pass(
 ) -> list[FollowupResult]:
     """Ingest the recent outcome records, then run the follow-ups, as of `moment`."""
     settings = load_followup_settings(channel_id)
-    tracker_items = TrackerMock(db_path=db_path)
+    tracker_items = get_tracker(db_path=db_path)
     names = {a.id: a.display_name for a in tracker_items.list_assignees()}
 
     def item_status(item_id: str) -> str | None:

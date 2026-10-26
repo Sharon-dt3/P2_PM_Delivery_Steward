@@ -1,0 +1,11 @@
+# Which Jira status names are which of P2's five statuses: backlog, in_progress, blocked, in_review, done.
+# This table is the ONLY mapping. A Jira status that is not listed here is passed on exactly as Jira spells it, and P2 shows it as UNMAPPED with that raw value
+# (it is never filed under the nearest status, and Jira's own To Do / In Progress / Done categories are not used to guess).
+# Matching ignores case and spaces around the name and nothing else. A name may appear under one status only.
+# Edit this to match DT3's real workflow; scripts/check_jira_tracker.py lists every status in use and says which ones this table does not cover.
+statuses:
+  backlog: ["To Do", "Backlog", "Open"]
+  in_progress: ["In Progress"]
+  in_review: ["In Review", "Code Review"]
+  blocked: ["Blocked"]
+  done: ["Done", "Closed"]

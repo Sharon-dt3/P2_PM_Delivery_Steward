@@ -73,9 +73,10 @@ def after_send(proposal: Proposal, db_path: str | Path, now: datetime) -> None:
 
 
 def _item_status(db_path: str | Path):
-    from pm.adapters.tracker import ItemNotFoundError, TrackerMock
+    from pm.adapters.tracker import ItemNotFoundError
+    from pm.adapters.tracker_factory import get_tracker
 
-    tracker = TrackerMock(db_path=db_path)
+    tracker = get_tracker(db_path=db_path)
 
     def status(item_id: str) -> str | None:
         try:

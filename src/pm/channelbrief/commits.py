@@ -20,7 +20,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from pm.adapters.code_host_git import CodeHostGit, NotAGitRepository
-from pm.adapters.tracker import ItemNotFoundError, TrackerMock
+from pm.adapters.tracker import ItemNotFoundError
+from pm.adapters.tracker_factory import get_tracker
 from pm.state.moments import parse_moment
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ def commit_lines(repos: list[Path], *, day: date, timezone: str, db_path) -> tup
     except NotAGitRepository as exc:
         logger.warning("channel_brief_commits_unreadable error=%s", exc)
         return (), "unreadable"
-    tracker = TrackerMock(db_path=db_path)
+    tracker = get_tracker(db_path=db_path)
     zone = ZoneInfo(timezone)
     lines = []
     for c in commits:

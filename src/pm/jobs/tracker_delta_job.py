@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from spine.config.calendar import is_working_day
 
-from pm.adapters.tracker import TrackerMock
+from pm.adapters.tracker_factory import get_tracker
 from pm.approval.proposals import propose_tracker_delta
 from pm.approval.service import ApprovalPolicy
 from pm.jobs.end_of_day_job import _morning_snapshot
@@ -77,7 +77,7 @@ def run_tracker_delta_job(
     try:
         evening = build_current_snapshot(db_path=db_path, taken_at=resolved.isoformat(), tz_name=config.timezone)
         morning, source = _morning_snapshot(config, evening, local_day, db_path)
-        delta = compute_delta(morning, evening, TrackerMock(db_path=db_path))
+        delta = compute_delta(morning, evening, get_tracker(db_path=db_path))
         facts = compute_end_of_day_facts(delta, morning, evening, morning_source=source)
     except Exception as exc:  # noqa: BLE001 - a failed comparison must not take the scheduler down
         return TrackerDeltaResult(**base, status=FAILED, detail=f"the tracker comparison failed: {type(exc).__name__}: {exc}", changed_items=[])

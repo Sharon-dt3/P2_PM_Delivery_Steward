@@ -223,11 +223,11 @@ def build_current_snapshot(
     from pm.adapters.commitments import CommitmentsMock
     from pm.adapters.risk_log import RiskLogMock
     from pm.adapters.teams import get_teams_reader
-    from pm.adapters.tracker import TrackerMock
+    from pm.adapters.tracker_factory import get_tracker
     from pm.storage.db import DEFAULT_DB_PATH
 
     resolved_db_path = db_path if db_path is not None else DEFAULT_DB_PATH
-    tracker = TrackerMock(db_path=resolved_db_path)
+    tracker = get_tracker(db_path=resolved_db_path)
     code_host = CodeHostMock(db_path=resolved_db_path)
     teams_reader = get_teams_reader(db_path=resolved_db_path)
     risk_log = RiskLogMock(db_path=resolved_db_path)

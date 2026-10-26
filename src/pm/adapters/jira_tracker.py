@@ -1,0 +1,430 @@
+"""Jira Cloud as the delivery tracker (PM-04's interface, a real implementation). READ-ONLY.
+
+Same narrow interface as TrackerMock (pm.adapters.tracker.Tracker): items, one item, comments, transition history, sprints and the roster. Nothing past it
+knows Jira. It only ever sends GET requests, to Jira Cloud's REST API v3 and its Agile API. It never creates, edits, moves or comments on anything:
+create_item(), add_comment() and transition() raise TrackerReadOnlyError, so an approved proposal that would write to the tracker is refused with that reason
+and nothing in Jira changes. Writing is a deliberate later step.
+
+STATUS: written against Jira Cloud's documented shapes and tested against a simulated Jira. scripts/check_jira_tracker.py is the read-only check to run
+against the real one first. The assumptions that could be wrong:
+
+  1. `GET /rest/api/3/search/jql` (nextPageToken, `expand=changelog`) lists issues with their change history.
+  2. `GET /rest/api/3/field` names the Sprint field (schema custom `com.pyxis.greenhopper.jira:gh-sprint`), whose value on an issue is a list of
+     {id, name, state, startDate, endDate}. A Jira without Jira Software has none, and every item then belongs to the sprint "none".
+  3. `GET /rest/agile/1.0/board?projectKeyOrId=` and `GET /rest/agile/1.0/board/{id}/sprint` list the sprints; a board that cannot have sprints answers 400.
+  4. `GET /rest/api/3/user/assignable/multiProjectSearch` lists the people issues in these projects can be assigned to.
+
+STATUSES (PM-31). P2 knows five: backlog, in_progress, blocked, in_review, done. A Jira status is mapped to one of them ONLY by the explicit table in
+config/jira_status_map.yaml. A status the table does not list is passed on exactly as Jira spells it, and the snapshot then shows it as UNMAPPED with that raw
+value. It is never filed under the nearest status, and Jira's own status categories (To Do, In Progress, Done) are not used to guess. The same table is applied to
+the history, so an item rebuilt "as it stood this morning" uses the same words as today's.
+
+What it cannot say, and says so:
+  * Items belong to the sprint Jira lists them in now; a carried-over item takes its active sprint, else the latest. An item in none is in the sprint "none".
+  * A sprint with no start and end date is not listed (P2's Sprint needs both).
+  * `blocked_since` is the day of the latest move into a status the table maps to blocked, in the project's timezone; None for anything not blocked now.
+"""
+
+from __future__ import annotations
+
+import os
+import time as _time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+import yaml
+
+from pm.adapters.tracker import (
+    Assignee,
+    ItemComment,
+    ItemFilter,
+    ItemNotFoundError,
+    Sprint,
+    Tracker,
+    TrackerItem,
+    TransitionRecord,
+)
+from pm.seed.build import CANONICAL_STATUSES
+
+DEFAULT_STATUS_MAP_PATH = Path(__file__).resolve().parents[3] / "config" / "jira_status_map.yaml"
+NO_SPRINT = "none"
+PAGE = 100
+RETRY_STATUSES = frozenset({429, 502, 503, 504})
+MAX_TRIES = 3
+SPRINT_SCHEMA = "com.pyxis.greenhopper.jira:gh-sprint"
+
+
+class JiraError(Exception):
+    """A Jira call failed. The message says why and carries no address, token or query value."""
+
+
+class TrackerReadOnlyError(Exception):
+    """The Jira tracker is read-only, so nothing was written to Jira."""
+
+
+class _NotFound(JiraError):
+    """Jira answered 404. Callers that expect it turn it into ItemNotFoundError; anywhere else it is reported as a Jira error."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(f"Jira did not find {path} (HTTP 404)")
+
+
+class _BadRequest(JiraError):
+    def __init__(self, path: str, status: int) -> None:
+        super().__init__(f"Jira answered HTTP {status} on GET {path}")
+        self.status = status
+
+
+# ---- statuses
+
+
+class StatusMap:
+    """Jira status name -> one of P2's five statuses, from an explicit table. Matching ignores case and surrounding spaces and nothing else."""
+
+    def __init__(self, table: dict[str, list[str]]) -> None:
+        self._by_name: dict[str, str] = {}
+        for canonical, names in table.items():
+            if canonical not in CANONICAL_STATUSES:
+                raise JiraError(f"the status map names {canonical!r}, which is not one of P2's statuses: {', '.join(sorted(CANONICAL_STATUSES))}")
+            for name in names or []:
+                key = str(name).strip().lower()
+                if key in self._by_name and self._by_name[key] != canonical:
+                    raise JiraError(f"the status map lists {name!r} under both {self._by_name[key]} and {canonical}")
+                self._by_name[key] = canonical
+
+    @classmethod
+    def from_file(cls, path: str | Path) -> StatusMap:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        table = data.get("statuses")
+        if not isinstance(table, dict):
+            raise JiraError(f"{path}: expected a 'statuses:' table mapping each of P2's statuses to a list of Jira status names")
+        return cls({str(k): list(v or []) for k, v in table.items()})
+
+    def apply(self, jira_status: str) -> str:
+        """P2's status for this Jira status, or the Jira status exactly as Jira spells it when the table does not list it."""
+        return self._by_name.get(jira_status.strip().lower(), jira_status)
+
+    def is_mapped(self, jira_status: str) -> bool:
+        return jira_status.strip().lower() in self._by_name
+
+
+# ---- settings
+
+
+@dataclass(frozen=True)
+class JiraTrackerSettings:
+    base_url: str
+    email: str
+    token: str = field(repr=False)
+    projects: tuple[str, ...]
+    status_map: StatusMap = field(repr=False)
+    timezone: str = "Asia/Colombo"
+    cache_seconds: int = 60
+    max_issues: int = 20000
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> JiraTrackerSettings:
+        env = os.environ if env is None else env
+        missing = [n for n in ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN", "PM_JIRA_PROJECTS") if not env.get(n, "").strip()]
+        if missing:
+            raise JiraError(f"the Jira tracker needs {', '.join(missing)} in .env (PM_JIRA_PROJECTS is a comma-separated list of project keys, like RSA,BA)")
+        projects = tuple(p.strip() for p in env["PM_JIRA_PROJECTS"].split(",") if p.strip())
+        return cls(
+            base_url=env["JIRA_BASE_URL"].strip().rstrip("/"),
+            email=env["JIRA_EMAIL"].strip(),
+            token=env["JIRA_API_TOKEN"].strip(),
+            projects=projects,
+            status_map=StatusMap.from_file(env.get("PM_JIRA_STATUS_MAP") or DEFAULT_STATUS_MAP_PATH),
+            timezone=env.get("PM_JIRA_TIMEZONE", "Asia/Colombo").strip() or "Asia/Colombo",
+        )
+
+
+# ---- reading Jira
+
+
+def parse_jira_time(text: str) -> datetime:
+    """Jira writes 2026-10-22T13:45:00.000+0530; Python 3.10 wants the colon in the offset."""
+    value = text.strip()
+    if len(value) >= 5 and value[-5] in "+-" and value[-3] != ":":
+        value = value[:-2] + ":" + value[-2:]
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def adf_text(node: Any) -> str:
+    """The plain text of a Jira rich-text (ADF) body. Anything it does not recognise contributes no text and no guess."""
+    if node is None:
+        return ""
+    if isinstance(node, str):
+        return node
+    if isinstance(node, list):
+        return "".join(adf_text(n) for n in node)
+    if isinstance(node, dict):
+        if node.get("type") == "text":
+            return str(node.get("text", ""))
+        inner = adf_text(node.get("content"))
+        return inner + ("\n" if node.get("type") in ("paragraph", "heading", "listItem") and inner else "")
+    return ""
+
+
+class JiraTracker(Tracker):
+    def __init__(
+        self,
+        settings: JiraTrackerSettings,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = _time.sleep,
+        clock: Callable[[], float] = _time.monotonic,
+    ) -> None:
+        self._s = settings
+        self._zone = ZoneInfo(settings.timezone)
+        self._http = httpx.Client(base_url=settings.base_url, auth=(settings.email, settings.token), timeout=30, transport=transport)
+        self._sleep, self._clock = sleep, clock
+        self._loaded_at: float | None = None
+        self._items: dict[str, TrackerItem] = {}
+        self._history: dict[str, list[TransitionRecord]] = {}
+        self._raw_status: dict[str, str] = {}
+        self._sprint_field: str | None | bool = False  # False: not looked up yet
+        self._sprints: tuple[float, list[Sprint]] | None = None
+        self._people: tuple[float, list[Assignee]] | None = None
+
+    # ---- the HTTP part
+
+    def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        for attempt in range(1, MAX_TRIES + 1):
+            try:
+                response = self._http.get(path, params=params)
+            except httpx.TransportError as exc:
+                if attempt == MAX_TRIES:
+                    raise JiraError(f"could not reach Jira ({type(exc).__name__}) on GET {path}") from None
+                self._sleep(attempt)
+                continue
+            if response.status_code in RETRY_STATUSES and attempt < MAX_TRIES:
+                wait = response.headers.get("Retry-After", "")
+                self._sleep(min(float(wait), 30.0) if wait.replace(".", "", 1).isdigit() else float(attempt))
+                continue
+            if response.status_code == 401:
+                raise JiraError("Jira rejected the credentials (HTTP 401). Check JIRA_EMAIL and JIRA_API_TOKEN, and that the token has not expired.")
+            if response.status_code == 403:
+                raise JiraError(f"Jira refused access (HTTP 403) on GET {path}. The account cannot see this.")
+            if response.status_code == 404:
+                raise _NotFound(path)
+            if response.status_code >= 400:
+                raise _BadRequest(path, response.status_code)
+            return response.json()
+        raise JiraError(f"Jira did not answer GET {path}")  # unreachable; keeps the type checker satisfied
+
+    def _pages(self, path: str, key: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        """Every entry of a startAt/maxResults list (comments, sprints, people)."""
+        out: list[dict[str, Any]] = []
+        start = 0
+        while True:
+            data = self._get(path, {**(params or {}), "startAt": start, "maxResults": PAGE})
+            page = data[key] if isinstance(data, dict) else data
+            out.extend(page)
+            if not page:
+                return out
+            if isinstance(data, dict):  # Jira may give fewer than asked for, so only its own "last page" or total says we are done
+                if data.get("isLast") is True or ("total" in data and start + len(page) >= data["total"]):
+                    return out
+                if "isLast" not in data and "total" not in data and len(page) < PAGE:
+                    return out
+            start += len(page)
+
+    def _fresh(self, loaded_at: float | None) -> bool:
+        return loaded_at is not None and (self._clock() - loaded_at) < self._s.cache_seconds
+
+    def _sprint_field_id(self) -> str | None:
+        if self._sprint_field is False:
+            self._sprint_field = None
+            for f in self._get("/rest/api/3/field"):
+                if (f.get("schema") or {}).get("custom") == SPRINT_SCHEMA:
+                    self._sprint_field = f["id"]
+                    break
+        return self._sprint_field  # type: ignore[return-value]
+
+    # ---- turning Jira's shapes into P2's
+
+    def _day(self, moment: datetime) -> str:
+        return moment.astimezone(self._zone).date().isoformat()
+
+    def _sprint_of(self, fields: dict[str, Any], sprint_field: str | None) -> str:
+        sprints = (fields.get(sprint_field) if sprint_field else None) or []
+        if not sprints:
+            return NO_SPRINT
+        for state in ("active", "future"):
+            for sprint in sprints:
+                if sprint.get("state") == state:
+                    return str(sprint["id"])
+        return str(max(sprints, key=lambda s: int(s["id"]))["id"])
+
+    def _history_of(self, key: str, histories: list[dict[str, Any]]) -> list[TransitionRecord]:
+        moves: list[TransitionRecord] = []
+        for history in sorted(histories, key=lambda h: parse_jira_time(h["created"])):
+            when = parse_jira_time(history["created"]).astimezone(timezone.utc).isoformat()
+            for change in history.get("items", []):
+                if change.get("field") == "status":
+                    before, after = str(change.get("fromString") or ""), str(change.get("toString") or "")
+                    moves.append(TransitionRecord(item_id=key, from_status=self._s.status_map.apply(before), to_status=self._s.status_map.apply(after), changed_at=when))
+        return moves
+
+    def _build(self, raw: dict[str, Any], sprint_field: str | None) -> tuple[TrackerItem, list[TransitionRecord]]:
+        key, fields = raw["key"], raw["fields"]
+        changelog = raw.get("changelog") or {}
+        histories = changelog.get("histories", [])
+        if changelog.get("total", len(histories)) > len(histories):  # the search returns only part of a long history; the full one is read separately
+            histories = self._pages(f"/rest/api/3/issue/{key}/changelog", "values")
+        moves = self._history_of(key, histories)
+        status = self._s.status_map.apply(str((fields.get("status") or {}).get("name") or ""))
+        created = parse_jira_time(fields["created"])
+        blocked_since = None
+        if status == "blocked":
+            into_blocked = [m for m in moves if m.to_status == "blocked"]
+            blocked_since = self._day(parse_jira_time(into_blocked[-1].changed_at)) if into_blocked else self._day(created)
+        assignee = fields.get("assignee")
+        item = TrackerItem(
+            id=key,
+            title=str(fields.get("summary") or "").strip(),
+            status=status,
+            sprint_id=self._sprint_of(fields, sprint_field),
+            assignee_id=assignee.get("accountId") if assignee else None,
+            created_at=self._day(created),
+            blocked_since=blocked_since,
+            source_message_id=None,
+        )
+        return item, moves
+
+    def _load(self) -> None:
+        if self._fresh(self._loaded_at):
+            return
+        sprint_field = self._sprint_field_id()
+        fields = ["summary", "status", "assignee", "created", "project"] + ([sprint_field] if sprint_field else [])
+        jql = f"project in ({', '.join(self._s.projects)}) ORDER BY created ASC"
+        items: dict[str, TrackerItem] = {}
+        history: dict[str, list[TransitionRecord]] = {}
+        raw_status: dict[str, str] = {}
+        token = None
+        while True:
+            params: dict[str, Any] = {"jql": jql, "fields": ",".join(fields), "expand": "changelog", "maxResults": PAGE}
+            if token:
+                params["nextPageToken"] = token
+            data = self._get("/rest/api/3/search/jql", params)
+            for raw in data["issues"]:
+                if len(items) >= self._s.max_issues:
+                    raise JiraError(f"more than {self._s.max_issues} issues in {', '.join(self._s.projects)}; narrow PM_JIRA_PROJECTS")
+                item, moves = self._build(raw, sprint_field)
+                items[item.id], history[item.id] = item, moves
+                raw_status[item.id] = str((raw["fields"].get("status") or {}).get("name") or "")
+            token = data.get("nextPageToken")
+            if data.get("isLast", True) or not token:
+                break
+        self._items, self._history, self._raw_status, self._loaded_at = items, history, raw_status, self._clock()
+
+    def _one(self, item_id: str) -> TrackerItem:
+        self._load()
+        if item_id in self._items:
+            return self._items[item_id]
+        try:
+            sprint_field = self._sprint_field_id()
+            raw = self._get(f"/rest/api/3/issue/{item_id}", {"expand": "changelog", "fields": ",".join(["summary", "status", "assignee", "created", "project"] + ([sprint_field] if sprint_field else []))})
+        except _NotFound:
+            raise ItemNotFoundError(item_id) from None
+        item, moves = self._build(raw, sprint_field)
+        self._items[item_id], self._history[item_id] = item, moves
+        return item
+
+    # ---- the Tracker interface
+
+    def list_items(self, item_filter: ItemFilter | None = None) -> list[TrackerItem]:
+        self._load()
+        f = item_filter or ItemFilter()
+        return [
+            i
+            for i in self._items.values()
+            if (f.sprint_id is None or i.sprint_id == f.sprint_id)
+            and (f.assignee_id is None or i.assignee_id == f.assignee_id)
+            and (f.status is None or i.status == f.status)
+            and (not f.unassigned_only or i.assignee_id is None)
+        ]
+
+    def get_item(self, item_id: str) -> TrackerItem:
+        return self._one(item_id)
+
+    def list_comments(self, item_id: str) -> list[ItemComment]:
+        self._one(item_id)
+        try:
+            raw = self._pages(f"/rest/api/3/issue/{item_id}/comment", "comments", {"orderBy": "created"})
+        except _NotFound:
+            raise ItemNotFoundError(item_id) from None
+        comments = [
+            ItemComment(
+                id=int(c["id"]),
+                item_id=item_id,
+                author_id=(c.get("author") or {}).get("accountId"),
+                body=adf_text(c.get("body")).strip(),
+                tags=[],
+                created_at=parse_jira_time(c["created"]).astimezone(timezone.utc).isoformat(),
+            )
+            for c in raw
+        ]
+        return sorted(comments, key=lambda c: (c.created_at, c.id))
+
+    def list_transitions(self, item_id: str) -> list[TransitionRecord]:
+        self._one(item_id)
+        return list(self._history.get(item_id, []))
+
+    def list_sprints(self) -> list[Sprint]:
+        if self._sprints and self._fresh(self._sprints[0]):
+            return list(self._sprints[1])
+        found: dict[str, Sprint] = {}
+        for project in self._s.projects:
+            try:
+                boards = self._pages("/rest/agile/1.0/board", "values", {"projectKeyOrId": project})
+            except _NotFound:  # no Jira Software here: there are no sprints to list
+                break
+            for board in boards:
+                try:
+                    sprints = self._pages(f"/rest/agile/1.0/board/{board['id']}/sprint", "values", {"state": "active,closed,future"})
+                except (_BadRequest, _NotFound):  # a board that cannot have sprints (a Kanban board)
+                    continue
+                for s in sprints:
+                    if s.get("startDate") and s.get("endDate"):
+                        found[str(s["id"])] = Sprint(id=str(s["id"]), display_name=str(s["name"]), start_date=self._day(parse_jira_time(s["startDate"])), end_date=self._day(parse_jira_time(s["endDate"])))
+        result = sorted(found.values(), key=lambda s: (s.start_date, s.id))
+        self._sprints = (self._clock(), result)
+        return list(result)
+
+    def list_assignees(self) -> list[Assignee]:
+        if self._people and self._fresh(self._people[0]):
+            return list(self._people[1])
+        people = self._pages("/rest/api/3/user/assignable/multiProjectSearch", "values", {"projectKeys": ",".join(self._s.projects)})
+        result = sorted(
+            (Assignee(id=p["accountId"], display_name=str(p["displayName"])) for p in people if p.get("accountType", "atlassian") == "atlassian" and p.get("active", True)),
+            key=lambda a: a.id,
+        )
+        self._people = (self._clock(), result)
+        return list(result)
+
+    def status_names_in_use(self) -> dict[str, int]:
+        """How many items sit in each Jira status, by the name Jira gives it (before the mapping). For checking which statuses the mapping table covers."""
+        self._load()
+        counts: dict[str, int] = {}
+        for name in self._raw_status.values():
+            counts[name] = counts.get(name, 0) + 1
+        return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+    # ---- writes: not enabled
+
+    def add_comment(self, item_id: str, body: str, tags: list[str] | None = None) -> ItemComment:
+        raise TrackerReadOnlyError("the Jira tracker is read-only: this comment was not added to Jira")
+
+    def create_item(self, payload: TrackerItem) -> TrackerItem:
+        raise TrackerReadOnlyError("the Jira tracker is read-only: this item was not created in Jira")
+
+    def transition(self, item_id: str, to_status: str) -> TrackerItem:
+        raise TrackerReadOnlyError("the Jira tracker is read-only: this item was not moved in Jira")

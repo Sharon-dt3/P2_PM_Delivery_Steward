@@ -42,7 +42,8 @@ from spine.approval.write_guard import WriteRefusedError, guarded_send
 
 from pm.adapters.risk_log import RiskLogStore
 from pm.adapters.teams import get_teams_publisher
-from pm.adapters.tracker import Tracker, TrackerMock
+from pm.adapters.tracker import Tracker
+from pm.adapters.tracker_factory import get_tracker
 from pm.approval import report_apply, risk_apply, tracker_apply
 from pm.approval.audit import AGENT, AUTO_APPROVER, write_audit
 from pm.approval.proposals import (
@@ -320,7 +321,7 @@ def _approve_risk_entries(
         chosen, source = risk_apply.choose_severity(severity)
         final_payload = {**proposal.payload, "approved_severity": chosen, "severity_source": source}
         risk_apply.plan_writes(
-            replace(proposal, payload=final_payload), risk_log=risk_log or CsvRiskLog(), tracker=TrackerMock(db_path=db_path),
+            replace(proposal, payload=final_payload), risk_log=risk_log or CsvRiskLog(), tracker=get_tracker(db_path=db_path),
         )
     except risk_apply.RiskApplyRefused as exc:
         return _deny(db_path, approver, pid, "approve", str(exc))
@@ -342,7 +343,7 @@ def _approve_tracker_changes(
     if edited_content and _normalise(edited_content) and _normalise(edited_content) != _normalise(proposal.payload.get("content", "")):
         return _deny(db_path, approver, pid, "approve", "a tracker batch cannot be edited here: approve it as proposed, or reject it")
     try:
-        tracker_apply.plan_writes(proposal, tracker=tracker or TrackerMock(db_path=db_path))
+        tracker_apply.plan_writes(proposal, tracker=tracker or get_tracker(db_path=db_path))
     except tracker_apply.TrackerApplyRefused as exc:
         return _deny(db_path, approver, pid, "approve", str(exc))
     try:
@@ -469,7 +470,7 @@ def _execute_risk_write(proposal: Proposal, *, actor: str, store: ProposalStore,
     after a failed write sees the log as it is now."""
     risk_log = risk_log or CsvRiskLog()
     try:
-        plan = risk_apply.plan_writes(proposal, risk_log=risk_log, tracker=TrackerMock(db_path=db_path))
+        plan = risk_apply.plan_writes(proposal, risk_log=risk_log, tracker=get_tracker(db_path=db_path))
     except risk_apply.RiskApplyRefused as exc:
         write_audit(db_path, actor=actor, action="proposal.send_refused", proposal_id=proposal.id, details={"reason": str(exc)})
         return ActionResult(proposal.id, REFUSED, str(exc))
@@ -508,7 +509,7 @@ def _execute_tracker_write(proposal: Proposal, *, actor: str, store: ProposalSto
     """Write an approved tracker batch to the tracker, through the same gate as a send: guarded_send refuses anything not approved, logs the
     attempt, and marks the proposal applied. What is written is planned again here from the approved proposal, so a retry after a failed
     write skips what already landed and finishes the rest."""
-    tracker = tracker or TrackerMock(db_path=db_path)
+    tracker = tracker or get_tracker(db_path=db_path)
     try:
         plan = tracker_apply.plan_writes(proposal, tracker=tracker)
     except tracker_apply.TrackerApplyRefused as exc:
