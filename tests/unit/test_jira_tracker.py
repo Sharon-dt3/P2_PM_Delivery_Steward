@@ -601,3 +601,24 @@ def test_the_script_reports_items_statuses_and_which_statuses_the_table_does_not
     assert "'Done'" in out and "-> done" in out
     assert "'In Discovery'" in out and "UNMAPPED" in out and "1 of 2 items are in a status the table does not map" in out
     assert "backlog -> In Discovery" in out and "super-secret-token" not in out  # the history uses the mapped word for To Do, and the raw one for the unmapped status
+
+
+# ---- pinned after a mutation check found these unpinned
+
+
+def test_an_issue_in_both_an_active_and_a_future_sprint_belongs_to_the_active_one():
+    fake = FakeJira([issue("RSA-1", sprints=[sprint(9, "future"), sprint(6, "active")])])
+    assert tracker(fake).get_item("RSA-1").sprint_id == "6"
+
+
+def test_jira_is_asked_again_at_the_moment_the_cache_time_is_up():
+    fake = FakeJira([issue("RSA-1")])
+    now = {"t": 0.0}
+    t = tracker(fake, clock=lambda: now["t"], cache_seconds=60)
+    t.list_items()
+    now["t"] = 59.9
+    t.list_items()
+    assert sum(r.url.path == "/rest/api/3/search/jql" for r in fake.requests) == 1
+    now["t"] = 60.0
+    t.list_items()
+    assert sum(r.url.path == "/rest/api/3/search/jql" for r in fake.requests) == 2
