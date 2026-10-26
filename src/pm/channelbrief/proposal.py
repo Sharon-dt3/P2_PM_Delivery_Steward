@@ -12,6 +12,8 @@ from pathlib import Path
 
 from spine.approval.proposals import Proposal, ProposalStore
 
+from pm.adapters.item_links import link_items
+from pm.adapters.tracker_factory import get_tracker
 from pm.approval.audit import AGENT, write_audit
 from pm.approval.proposals import BRIEF_PROPOSAL_TYPE, EOD_PROPOSAL_TYPE
 from pm.channelbrief.facts import MORNING, ChannelBriefFacts
@@ -31,7 +33,7 @@ def propose_channel_brief(
     if existing is not None:
         return existing, False
 
-    content = render_message(facts, label=label)
+    content = link_items(render_message(facts, label=label), get_tracker(db_path=db_path))
     lines = evidence_lines(facts)
     proposal = store.create(
         type=proposal_type,

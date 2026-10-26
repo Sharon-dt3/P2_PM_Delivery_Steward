@@ -52,6 +52,13 @@ someone who knows the workflow decides what they mean and adds them to the table
 
 Jira is asked for the same thing at most once a minute per process, so the jobs do not each re-read the project.
 
+## Links in P2's posts
+
+With `PM_TRACKER=jira`, every item id in a post is written as a link to its Jira page: `[RSA-12](https://yourcompany.atlassian.net/browse/RSA-12)`. This applies to the tracker-changes
+post, the end-of-day summary, the morning brief and the channel briefs (`pm/adapters/item_links.py`). The link is added to the finished text, after P2's grounding checks, so what was
+checked is exactly what P2 wrote. Only ids of projects the tracker reads are linked (so `UTF-8` or `COVID-19` are left alone), existing markdown links are never touched, and with the
+mock tracker the text is unchanged. The weekly report draft is not linked yet: its figures are recomputed from the text, and a link's digits would need care.
+
 ## What it cannot say
 
 * An item belongs to the sprint Jira lists it in now (a carried-over item takes its active sprint, else the latest). An item in none is in the sprint `none`.

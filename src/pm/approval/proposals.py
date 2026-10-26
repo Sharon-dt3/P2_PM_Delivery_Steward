@@ -16,6 +16,8 @@ from pathlib import Path
 
 from spine.approval.proposals import Proposal, ProposalStore
 
+from pm.adapters.item_links import link_items
+from pm.adapters.tracker_factory import get_tracker
 from pm.approval.audit import AGENT, write_audit
 from pm.reporting.end_of_day_facts import SECTION_ORDER as EOD_SECTION_ORDER
 from pm.reporting.end_of_day_summary import EndOfDaySummary
@@ -87,7 +89,7 @@ def _propose_summary(
     summary: EndOfDaySummary, config: ProjectScheduleConfig, *, local_date: str, taken_at: str, db_path: str | Path, title: str, key_suffix: str, kind: str | None,
 ) -> tuple[Proposal, bool]:
     target = config.publish_channel_id or config.channel_id
-    content = format_summary_message(config.message_label, local_date, summary.content, title)
+    content = link_items(format_summary_message(config.message_label, local_date, summary.content, title), get_tracker(db_path=db_path))
     key = f"{EOD_PROPOSAL_TYPE}:{target}:{local_date}{key_suffix}"
     store = ProposalStore(db_path)
 
@@ -135,7 +137,7 @@ def propose_morning_brief(
     """Returns (proposal, created). `created` is False when a proposal for this
     target and day already exists (in any status): it is returned untouched."""
     target = config.publish_channel_id or config.channel_id
-    content = format_brief_message(config.message_label, local_date, brief.content)
+    content = link_items(format_brief_message(config.message_label, local_date, brief.content), get_tracker(db_path=db_path))
     key = f"{BRIEF_PROPOSAL_TYPE}:{target}:{local_date}"
     store = ProposalStore(db_path)
 

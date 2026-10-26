@@ -240,6 +240,10 @@ class JiraTracker(Tracker):
                     return out
             start += len(page)
 
+    def item_url(self, item_id: str) -> str:
+        """The address of an item's page in Jira, for writing its id as a link in a post."""
+        return f"{self._s.base_url}/browse/{item_id}"
+
     def project_keys(self) -> tuple[str, ...]:
         """The projects P2 reads. `PM_JIRA_PROJECTS=*` means every project the account can browse, looked up from Jira (so a new project is picked up without a change here)."""
         if self._s.projects != ("*",):
