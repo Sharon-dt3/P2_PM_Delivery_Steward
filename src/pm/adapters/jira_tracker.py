@@ -134,6 +134,8 @@ class JiraTrackerSettings:
         if missing:
             raise JiraError(f"the Jira tracker needs {', '.join(missing)} in .env (PM_JIRA_PROJECTS is a comma-separated list of project keys, like RSA,BA)")
         projects = tuple(p.strip() for p in env["PM_JIRA_PROJECTS"].split(",") if p.strip())
+        if "*" in projects and projects != ("*",):
+            raise JiraError("PM_JIRA_PROJECTS: * (every project the account can see) cannot be combined with project keys")
         return cls(
             base_url=env["JIRA_BASE_URL"].strip().rstrip("/"),
             email=env["JIRA_EMAIL"].strip(),
@@ -192,6 +194,7 @@ class JiraTracker(Tracker):
         self._sprint_field: str | None | bool = False  # False: not looked up yet
         self._sprints: tuple[float, list[Sprint]] | None = None
         self._people: tuple[float, list[Assignee]] | None = None
+        self._keys: tuple[float, tuple[str, ...]] | None = None
 
     # ---- the HTTP part
 
@@ -235,6 +238,18 @@ class JiraTracker(Tracker):
                 if "isLast" not in data and "total" not in data and len(page) < PAGE:
                     return out
             start += len(page)
+
+    def project_keys(self) -> tuple[str, ...]:
+        """The projects P2 reads. `PM_JIRA_PROJECTS=*` means every project the account can browse, looked up from Jira (so a new project is picked up without a change here)."""
+        if self._s.projects != ("*",):
+            return self._s.projects
+        if self._keys and self._fresh(self._keys[0]):
+            return self._keys[1]
+        keys = tuple(sorted(str(p["key"]) for p in self._pages("/rest/api/3/project/search", "values")))
+        if not keys:
+            raise JiraError("this Jira account can browse no projects")
+        self._keys = (self._clock(), keys)
+        return keys
 
     def _fresh(self, loaded_at: float | None) -> bool:
         return loaded_at is not None and (self._clock() - loaded_at) < self._s.cache_seconds
@@ -304,7 +319,8 @@ class JiraTracker(Tracker):
             return
         sprint_field = self._sprint_field_id()
         fields = ["summary", "status", "assignee", "created", "project"] + ([sprint_field] if sprint_field else [])
-        jql = f"project in ({', '.join(self._s.projects)}) ORDER BY created ASC"
+        keys = self.project_keys()
+        jql = f"project in ({', '.join(keys)}) ORDER BY created ASC"
         items: dict[str, TrackerItem] = {}
         history: dict[str, list[TransitionRecord]] = {}
         raw_status: dict[str, str] = {}
@@ -316,7 +332,7 @@ class JiraTracker(Tracker):
             data = self._get("/rest/api/3/search/jql", params)
             for raw in data["issues"]:
                 if len(items) >= self._s.max_issues:
-                    raise JiraError(f"more than {self._s.max_issues} issues in {', '.join(self._s.projects)}; narrow PM_JIRA_PROJECTS")
+                    raise JiraError(f"more than {self._s.max_issues} issues in {', '.join(keys)}; narrow PM_JIRA_PROJECTS")
                 item, moves = self._build(raw, sprint_field)
                 items[item.id], history[item.id] = item, moves
                 raw_status[item.id] = str((raw["fields"].get("status") or {}).get("name") or "")
@@ -382,7 +398,7 @@ class JiraTracker(Tracker):
         if self._sprints and self._fresh(self._sprints[0]):
             return list(self._sprints[1])
         found: dict[str, Sprint] = {}
-        for project in self._s.projects:
+        for project in self.project_keys():
             try:
                 boards = self._pages("/rest/agile/1.0/board", "values", {"projectKeyOrId": project})
             except _NotFound:  # no Jira Software here: there are no sprints to list
@@ -402,7 +418,7 @@ class JiraTracker(Tracker):
     def list_assignees(self) -> list[Assignee]:
         if self._people and self._fresh(self._people[0]):
             return list(self._people[1])
-        people = self._pages("/rest/api/3/user/assignable/multiProjectSearch", "values", {"projectKeys": ",".join(self._s.projects)})
+        people = self._pages("/rest/api/3/user/assignable/multiProjectSearch", "values", {"projectKeys": ",".join(self.project_keys())})
         result = sorted(
             (Assignee(id=p["accountId"], display_name=str(p["displayName"])) for p in people if p.get("accountType", "atlassian") == "atlassian" and p.get("active", True)),
             key=lambda a: a.id,

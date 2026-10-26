@@ -50,7 +50,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FAILED, nothing read: {exc}")
         return 1
 
-    print(f"Jira {settings.base_url}, projects {', '.join(settings.projects)}: {len(items)} items, {len(sprints)} sprints, {len(people)} people on the roster")
+    keys = tracker.project_keys()
+    shown = f"all {len(keys)} projects the account can see ({', '.join(keys)})" if settings.projects == ("*",) else f"projects {', '.join(keys)}"
+    print(f"Jira {settings.base_url}, {shown}: {len(items)} items, {len(sprints)} sprints, {len(people)} people on the roster")
     print("\nStatuses in use, and what P2 makes of them:")
     unmapped = 0
     for name, count in in_use.items():

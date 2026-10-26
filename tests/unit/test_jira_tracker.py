@@ -70,8 +70,9 @@ def sprint(sid, state="active", name=None, start="2026-10-05T09:00:00.000+0530",
 
 
 class FakeJira:
-    def __init__(self, issues, *, sprint_field=True, boards=None, board_sprints=None, people=None, comments=None, extra_history=None, page=100, fail=None):
+    def __init__(self, issues, *, sprint_field=True, boards=None, board_sprints=None, people=None, comments=None, extra_history=None, page=100, fail=None, projects=None):
         self.issues = list(issues)
+        self.projects = projects if projects is not None else ["RSA"]
         self.sprint_field = sprint_field
         self.boards = boards if boards is not None else [{"id": 1}]
         self.board_sprints = board_sprints or {}
@@ -89,6 +90,10 @@ class FakeJira:
             if fragment in path and statuses:
                 return httpx.Response(statuses.pop(0), json={"errorMessages": ["no"]})
         params = request.url.params
+        if path == "/rest/api/3/project/search":
+            start = int(params.get("startAt", 0))
+            chunk = self.projects[start : start + 2]  # a small page, to prove paging
+            return httpx.Response(200, json={"values": [{"key": k} for k in chunk], "isLast": start + 2 >= len(self.projects)})
         if path == "/rest/api/3/field":
             fields = [{"id": "summary", "schema": {"type": "string"}}]
             if self.sprint_field:
@@ -630,3 +635,54 @@ def test_jira_is_asked_again_at_the_moment_the_cache_time_is_up():
     now["t"] = 60.0
     t.list_items()
     assert sum(r.url.path == "/rest/api/3/search/jql" for r in fake.requests) == 2
+
+
+# ---- every project the account can see (PM_JIRA_PROJECTS=*)
+
+
+def all_projects_tracker(fake, **kw):
+    return JiraTracker(JiraTrackerSettings(base_url=BASE, email="e", token="t", projects=("*",), status_map=StatusMap(TABLE), **kw), transport=httpx.MockTransport(fake), sleep=lambda x: None, clock=lambda: 0.0)
+
+
+def test_a_star_means_every_project_the_account_can_browse_across_all_pages_sorted():
+    fake = FakeJira([issue("RSA-1")], projects=["VIZ", "BA", "RSA", "CNP", "JDP"])
+    assert all_projects_tracker(fake).project_keys() == ("BA", "CNP", "JDP", "RSA", "VIZ")
+
+
+def test_the_search_the_sprints_and_the_roster_use_every_discovered_project():
+    fake = FakeJira([issue("RSA-1")], projects=["RSA", "BA", "VIZ"], board_sprints={1: [sprint(7)]}, people=[{"accountId": "a", "displayName": "Ann"}])
+    t = all_projects_tracker(fake)
+    t.list_items(), t.list_sprints(), t.list_assignees()
+    search = next(r for r in fake.requests if r.url.path == "/rest/api/3/search/jql")
+    assert search.url.params["jql"].startswith("project in (BA, RSA, VIZ)")
+    assert sorted({r.url.params["projectKeyOrId"] for r in fake.requests if r.url.path == "/rest/agile/1.0/board"}) == ["BA", "RSA", "VIZ"]
+    people = next(r for r in fake.requests if r.url.path == "/rest/api/3/user/assignable/multiProjectSearch")
+    assert people.url.params["projectKeys"] == "BA,RSA,VIZ"
+
+
+def test_the_project_list_is_looked_up_again_after_the_cache_time_so_a_new_project_is_picked_up():
+    fake = FakeJira([issue("RSA-1")], projects=["RSA"])
+    now = {"t": 0.0}
+    t = JiraTracker(JiraTrackerSettings(base_url=BASE, email="e", token="t", projects=("*",), status_map=StatusMap(TABLE), cache_seconds=60), transport=httpx.MockTransport(fake), sleep=lambda x: None, clock=lambda: now["t"])
+    assert t.project_keys() == ("RSA",)
+    fake.projects.append("NEW")
+    assert t.project_keys() == ("RSA",)  # inside the cache time
+    now["t"] = 61.0
+    assert t.project_keys() == ("NEW", "RSA")
+
+
+def test_a_named_list_is_used_as_given_and_jira_is_not_asked_which_projects_exist():
+    fake = FakeJira([issue("RSA-1")])
+    assert tracker(fake).project_keys() == ("RSA",)
+    assert not any(r.url.path == "/rest/api/3/project/search" for r in fake.requests)
+
+
+def test_an_account_that_can_browse_no_project_is_an_error_not_an_empty_tracker():
+    with pytest.raises(JiraError, match="can browse no projects"):
+        all_projects_tracker(FakeJira([], projects=[])).list_items()
+
+
+def test_a_star_cannot_be_mixed_with_project_keys():
+    with pytest.raises(JiraError, match="cannot be combined"):
+        JiraTrackerSettings.from_env({**ENV, "PM_JIRA_PROJECTS": "*, RSA"})
+    assert JiraTrackerSettings.from_env({**ENV, "PM_JIRA_PROJECTS": "*"}).projects == ("*",)

@@ -15,7 +15,7 @@ PM_TRACKER=jira
 JIRA_BASE_URL=https://yourcompany.atlassian.net
 JIRA_EMAIL=...            # an account that can browse the project
 JIRA_API_TOKEN=...        # an Atlassian API token; keep it in .env, never in chat
-PM_JIRA_PROJECTS=RSA      # comma-separated project keys
+PM_JIRA_PROJECTS=RSA      # comma-separated project keys, or * for every project the account can browse (looked up from Jira, so a new project is picked up)
 # PM_JIRA_TIMEZONE=Asia/Colombo       # the project's day, used for created dates and blocked_since
 # PM_JIRA_STATUS_MAP=path/to/table.yaml   # a different status table
 ```
