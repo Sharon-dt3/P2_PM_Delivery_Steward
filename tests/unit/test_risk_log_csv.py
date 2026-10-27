@@ -140,13 +140,30 @@ def test_a_missing_file_is_a_clean_error(tmp_path):
         ({"title": "  "}, "title"),
         ({"opened_at": "10 Sept"}, "opened_at"),
         ({"opened_at": "2026-02-31"}, "opened_at"),
-        ({"related_item_id": "TICKET-9"}, "related_item_id"),
+        ({"related_item_id": "TICKET 9"}, "related_item_id"),
+        ({"related_item_id": "9-TICKET"}, "related_item_id"),
+        ({"related_item_id": "rsa-91"}, "related_item_id"),
+        ({"related_item_id": "RSA-"}, "related_item_id"),
+        ({"related_item_id": "RSA-91 "}, "related_item_id"),
+        ({"related_item_id": "TOOLONGKEYS-9"}, "related_item_id"),
     ],
 )
 def test_bad_values_are_named(changes, fragment):
     problems = validate_risks([_risk(**changes)])
 
     assert problems and any(fragment in p for p in problems), problems
+
+
+@pytest.mark.parametrize("item_id", ["PM-023", "RSA-91", "CAG-241", "VIZ-360", "RDR-128", "A1-7", "TICKET-9"])
+def test_a_risk_may_be_tied_to_an_item_of_any_tracker(item_id):
+    assert validate_risks([_risk(related_item_id=item_id)]) == []
+
+
+def test_a_jira_item_id_survives_being_written_and_read_back(tmp_path):
+    path = tmp_path / "risks.csv"
+    write_risks(path, [_risk(related_item_id="RSA-91")])
+
+    assert read_risks(path)[0].related_item_id == "RSA-91"
 
 
 def test_every_problem_is_reported_at_once_not_just_the_first():

@@ -39,7 +39,7 @@ SEVERITIES = ("low", "medium", "high")
 STATUSES = ("open", "mitigated", "closed")
 
 _ID_RE = re.compile(r"^RISK-\d{3,}$")
-_ITEM_RE = re.compile(r"^PM-\d+$")
+_ITEM_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,9}-\d+$")  # an item key of any tracker: PM-023 in the seed, RSA-91 in Jira
 
 
 class RiskLogDataError(ValueError):
@@ -66,7 +66,7 @@ def validate_risks(risks: list[Risk]) -> list[str]:
         if not _is_iso_date(risk.opened_at):
             problems.append(f"{label}: opened_at {risk.opened_at!r} must be a date like 2026-09-20")
         if risk.related_item_id is not None and not _ITEM_RE.match(risk.related_item_id):
-            problems.append(f"{label}: related_item_id {risk.related_item_id!r} must look like PM-023 or be empty")
+            problems.append(f"{label}: related_item_id {risk.related_item_id!r} must look like PM-023 or RSA-91 (a tracker item key) or be empty")
     return problems
 
 
