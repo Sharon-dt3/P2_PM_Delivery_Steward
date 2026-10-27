@@ -129,7 +129,8 @@ Added by the Jira work, beyond the plan's task list:
 | All projects the account can browse (`PM_JIRA_PROJECTS=*`) | Done | Yes | `adapters/jira_tracker.py` |
 | Item ids found from the tracker's own projects, one rule | Done | Yes | `src/pm/item_keys.py` |
 | Item ids written as links to Jira in posts | Done | Yes | `adapters/item_links.py` |
-| Current sprint chosen by one rule when several overlap | Done | Yes | `state/current_sprint.py` |
+| Weekly report lists every current sprint and counts every blocked and unmapped item, in a sprint or not | Done | Yes | `reporting/weekly.py`, `reporting/weekly_check.py`, `state/current_sprint.py` |
+| Brief picks one current sprint by one rule when several overlap, and says so | Done | Yes | `state/current_sprint.py`, `reporting/facts.py` |
 | Risk log accepts an item of any tracker | Done | Yes | `risklog/csv_store.py` |
 | Jira writes (comments, moves, new items) | **Not built** | No | planned as a proposal-only stage first |
 | Per-channel project lists | **Not built** | No | `PM_JIRA_PROJECTS` is one global list |
@@ -144,7 +145,7 @@ Added by the Jira work, beyond the plan's task list:
 - **Item ids.** `pm.item_keys.item_keys_of(tracker)` returns the ids of the tracker's own projects (RSA, CAG, VIZ ... for Jira; the prefix of the seeded items for the mock). Commit matching, promises in chat, channel batches, the weekly check and the link writer all use it. The risk log checks the shape of an id (`is_item_key_shape`). A test (`tests/unit/test_item_ids_are_not_hard_coded.py`) fails if a `PM-` id pattern is written anywhere else.
 - **Links.** Item ids in posts are written as links to the Jira page by `adapters/item_links.py`. The weekly draft is not linked.
 - **Names.** Every person who owns an item is named by the name Jira shows on the item.
-- **One sprint.** A brief or weekly over several projects reports one sprint (the one with the most items, then the earliest start) and says that others are under way. It is most useful scoped to one team's projects.
+- **Several sprints.** The morning brief is about one sprint: with several under way it takes the one with the most items (then the earliest start) and says that others are under way. The weekly report lists every current sprint, and its blocked, unmapped and completed figures cover every project, in a sprint or not.
 - **Not Jira.** The risk log, commits and commitments are P2's own stores. The risk log is `risk_log/risks.csv`.
 
 ## Known limits and what is not built
@@ -172,6 +173,7 @@ Added by the Jira work, beyond the plan's task list:
 | 2026-10-27 | The live P2 reads Jira (`PM_TRACKER=jira`) | The first Friday weekly after the switch builds all three snapshots from Jira history, so nothing stored from the mock is reused. |
 | 2026-10-27 | Unassigned items are listed in full, grouped by status; "Delivered" has a time limit; blocked items nobody owns appear under Blockers | A count alone is not detailed enough, and old done items made the brief misleading. |
 | 2026-10-27 | One rule chooses the current sprint when several overlap | The weekly report and its own check had picked different sprints. |
+| 2026-10-27 | The weekly report lists every current sprint and counts every blocked and unmapped item, in a sprint or not | With all projects read it described one sprint but counted completions everywhere, and said "Nothing is blocked" while two items were blocked. |
 | 2026-10-27 | The model's output limit grows with the number of facts | A long section was cut off at 1,024 tokens, came back as `{}`, and was shown as recorded. |
 | 2026-10-27 | The risk log accepts an item of any tracker | Approving a gap proposal for a Jira item was refused at the write. |
 | 2026-10-27 | Item ids come from the tracker's own projects (`pm.item_keys`) | Eight separate `PM-` patterns ignored every Jira item. |

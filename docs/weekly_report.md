@@ -14,8 +14,8 @@ same arithmetic) follow P1's roll-up.
 
 | Section | Computed from |
 |---|---|
-| Progress against sprint scope | the current sprint's items in the `end` snapshot: done of total, by status; what finished this week (done at `end`, not done at `start`) |
-| Scope change | items created **more than `PM_SCOPE_GRACE_DAYS` (default 2) days after the sprint started** ("added after planning"), and the items that joined the sprint this week |
+| Progress against sprint scope | **every** sprint under way on the report's day (the one with the most items first): done of total for each, and the items of all of them by status; what finished this week (done at `end`, not done at `start`), across every project |
+| Scope change | items created **more than `PM_SCOPE_GRACE_DAYS` (default 2) days after their own sprint started** ("added after planning"), and the items that joined a current sprint this week |
 | Top risks | open risks in the `end` snapshot, high first, then the oldest; at most five |
 | Decisions needed from the client | blocked items, oldest first, with how long each has been blocked. What to decide is not guessed |
 | Velocity | completed this week against the week before (the `start` and `previous` snapshots), as a percentage, or no percentage when the week before completed nothing. It lists what changed in the same week and says it does not say why |
@@ -84,6 +84,10 @@ all logs why (`weekly_report_failed`) and never takes the scheduler down. One re
 
 What the report says depends on the project it reads: on the seeded sample project (Sprint 13 ended on 20 September) a report for a later date says "No sprint on file
 covers this date". The risks section reads the shared risk log, so it shows real risks.
+
+## Several projects at once
+
+With one project (the seeded sample) the report reads as before: one sprint. With every Jira project read, several sprints are under way on the same day. The report then lists each of them, and its other sections do not depend on which sprint an item is in: **every blocked item** ("Decisions needed from the client") and every item with an unmapped status is reported whether it is in a sprint or not, and completions are counted across every project. Each sprint has its own figures (`sprint.<id>.day`, `.total_days`, `.total_items`, `.done_items`), and the check recomputes them the same way. A single headline can still mix very different projects (a project that creates and closes 40 items in a week moves it), so read it with the project list in mind.
 
 ## Keeping a current sprint
 
