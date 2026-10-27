@@ -577,6 +577,17 @@ def test_a_promise_about_no_item_never_asks_the_tracker(w):
     assert "RSA-91" not in asked
 
 
+def test_the_escalation_for_a_jira_promise_says_what_state_the_jira_item_is_in(w):
+    c, _ = w.tracker.add(member_id="wei.chen", text="I'll have RSA-91 done by 2026-09-15.", made_at="2026-09-10", item_id="RSA-91",
+                         due_date_iso="2026-09-15", source_message_id="m-jira2", source="outcome")
+    w.status = lambda item: "blocked" if item == "RSA-91" else None
+    w.tracker.record_event(c.id, NUDGED, "2026-09-14", "reminded")
+
+    escalation = w.by_commitment(w.run(MON), c.id, "escalation")[0]
+
+    assert "It is tied to RSA-91, which is blocked." in w.store.get(escalation.proposal_id).payload["content"]
+
+
 def test_a_waiting_reminder_is_held_if_the_trackers_answer_cannot_be_read(w, monkeypatch):
     from pm.commitments import delivery
 
