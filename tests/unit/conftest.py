@@ -86,3 +86,13 @@ def _tests_never_touch_the_real_supabase_mirror(monkeypatch, tmp_path):
     monkeypatch.setenv("PM_AUTO_APPROVE", "0")
     monkeypatch.setenv("PM_CHANNEL_BRIEF_LABEL", "")
     monkeypatch.setenv("P1_DB_PATH", str(tmp_path / "no_p1_ledger.db"))  # and no test may read the real P1 nudge ledger
+
+
+@pytest.fixture(autouse=True)
+def _forget_the_last_project_list():
+    """The last list of projects a tracker gave is kept in the module; one test's list must not be another's fallback."""
+    from pm.item_keys import reset_last_good
+
+    reset_last_good()
+    yield
+    reset_last_good()

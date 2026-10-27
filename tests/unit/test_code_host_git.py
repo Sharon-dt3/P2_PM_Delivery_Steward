@@ -13,6 +13,7 @@ import pytest
 
 from pm.adapters.code_host import BranchNotFoundError, CommitNotFoundError
 from pm.adapters.code_host_git import CodeHostGit, NotAGitRepository, item_ref_of
+from pm.item_keys import ItemKeys
 
 
 def _git(repo: Path, *args: str, when: str | None = None, author: str = "Ada Lovelace") -> str:
@@ -43,7 +44,27 @@ def make_repo(path: Path, commits: list[tuple[str, str, str]], author: str = "Ad
     ("", None),
 ])
 def test_a_commit_names_an_item_only_by_a_tracker_id(message, expected):
-    assert item_ref_of(message) == expected
+    assert item_ref_of(message, ItemKeys(("PM",))) == expected
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ("RSA-91: weighbridge scan", "RSA-91"),
+    ("fix UTF-8 handling for RSA-91", "RSA-91"),  # UTF is not one of the tracker's projects
+    ("Refs CAG-241 and RSA-91", "CAG-241"),
+    ("PM-29: the weekly report", None),  # not one of the tracker's projects here
+    ("ABC-RSA-91", None),
+    ("rsa-91", None),
+])
+def test_a_commit_names_a_jira_item_by_the_projects_the_tracker_reports(message, expected):
+    assert item_ref_of(message, ItemKeys(("RSA", "CAG", "VIZ"))) == expected
+
+
+def test_a_commit_in_a_repository_is_matched_by_the_trackers_projects(tmp_path):
+    repo = make_repo(tmp_path / "r", [("RSA-91: weighbridge scan", "2026-10-07T09:00:00+05:30", "Ada Lovelace"), ("UTF-8 fix", "2026-10-08T09:00:00+05:30", "Ada Lovelace")])
+
+    refs = [c.item_ref for c in CodeHostGit([repo], ItemKeys(("RSA",))).list_commits()]
+
+    assert refs == ["RSA-91", None]
 
 
 def test_commits_come_oldest_first_with_author_date_message_and_item_ref(tmp_path):

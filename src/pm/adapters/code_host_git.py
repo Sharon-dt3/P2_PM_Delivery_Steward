@@ -4,8 +4,8 @@ Same narrow interface as CodeHostMock (pm.adapters.code_host): recent commits, o
 It only ever runs `git log`, `git rev-parse` and `git rev-list` (reads), against paths it is given, with no shell, a timeout, and git's own
 prompts and optional lock files switched off. It never fetches, never writes, never needs a network.
 
-A commit's `item_ref` is the first tracker item id its message names: `PM-` and at least three digits, as the tracker numbers its items (PM-031).
-The plan's own row numbers (PM-29, two digits) are deliberately not item ids, so naming a plan row in a message is not a reference to work.
+A commit's `item_ref` is the first tracker item id its message names, as the tracker writes its ids (pm.item_keys): RSA-91 for Jira, PM-031 for the
+seeded tracker. The plan's own row numbers (PM-29, two digits) are deliberately not item ids, so naming a plan row in a message is not a reference to work.
 A message that names no such id has `item_ref = None`: a commit with no item reference. Whether the id names an item that really exists is
 the caller's to check against the tracker; this adapter reports what the message says.
 
@@ -15,7 +15,6 @@ the caller's to check against the tracker; this adapter reports what the message
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 from pathlib import Path
 
@@ -27,9 +26,9 @@ from pm.adapters.code_host import (
     Commit,
     CommitNotFoundError,
 )
+from pm.item_keys import SHAPE_ONLY, ItemKeys
 from pm.state.moments import parse_moment
 
-ITEM_ID = re.compile(r"\bPM-\d{3,}\b")
 _FIELD, _RECORD = "\x1f", "\x1e"
 _LOG_FORMAT = f"%H{_FIELD}%an{_FIELD}%cI{_FIELD}%B{_RECORD}"
 _TIMEOUT_SECONDS = 20
@@ -39,15 +38,15 @@ class NotAGitRepository(Exception):
     """A configured path is not a git repository (or git could not read it)."""
 
 
-def item_ref_of(message: str) -> str | None:
-    """The first tracker item id the message names, else None."""
-    found = ITEM_ID.search(message or "")
-    return found.group(0) if found else None
+def item_ref_of(message: str, keys: ItemKeys = SHAPE_ONLY) -> str | None:
+    """The first tracker item id the message names, else None. `keys` are the tracker's own ids; without them any id-shaped text counts."""
+    return keys.first(message, plan_rows_are_not_items=True)
 
 
 class CodeHostGit(CodeHost):
-    def __init__(self, repos: list[str | Path]) -> None:
+    def __init__(self, repos: list[str | Path], item_keys: ItemKeys = SHAPE_ONLY) -> None:
         self._repos = [Path(r).expanduser() for r in repos]
+        self._keys = item_keys
 
     def _git(self, repo: Path, *args: str) -> str:
         env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
@@ -68,7 +67,7 @@ class CodeHostGit(CodeHost):
                 continue
             sha, author, committed_at, message = record.split(_FIELD, 3)
             message = message.strip()
-            commits.append(Commit(sha=sha, author_id=author, message=message, item_ref=item_ref_of(message), committed_at=committed_at))
+            commits.append(Commit(sha=sha, author_id=author, message=message, item_ref=item_ref_of(message, self._keys), committed_at=committed_at))
         return commits
 
     def list_commits(self, since: str | None = None) -> list[Commit]:

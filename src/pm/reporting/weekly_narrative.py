@@ -26,6 +26,7 @@ from spine.llm.gateway import LLMGatewayError
 from spine.llm.structured import StructuredOutputError, generate_structured
 from spine.prompts.registry import PromptRegistry
 
+from pm import item_keys
 from pm.reporting.morning_brief import (
     _AS_RECORDED,
     MorningBriefSectionDraft,
@@ -44,7 +45,7 @@ CLOSING_ATTEMPTS = 3
 
 _NUMBER_WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "dozen", "hundred", "thousand")
 _CAUSAL = re.compile(r"\b(because|due to|caused?|causing|as a result|thanks to|led to|leading to|so that|owing to|therefore|which is why)\b", re.IGNORECASE)
-_IDS = re.compile(r"\b(?:PM|RISK|sprint)-\d+\b", re.IGNORECASE)
+_IDS = re.compile(rf"\b(?:{item_keys.shape()}|sprint)-\d+\b", re.IGNORECASE)
 # Neutral words a closing sentence may use beyond the facts' own: a comparison and a vague quantity, never a figure. Each is checked against the
 # facts below, so "more work" is only allowed when the velocity fact says up, and "some items remain blocked" only when something is blocked.
 _CLOSING_EXTRA = frozenset({"more", "less", "fewer", "work", "some", "same", "remain", "remains", "remained", "remaining", "week", "weeks"})

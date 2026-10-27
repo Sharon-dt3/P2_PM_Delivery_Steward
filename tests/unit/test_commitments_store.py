@@ -346,3 +346,43 @@ def test_the_ageing_view_works_on_an_old_database_with_no_manual_step(old_databa
     from pm.commitments.ageing import ageing_view
 
     assert len(ageing_view(tracker=CommitmentTracker(old_database), today=date(2026, 9, 18))) == 8
+
+
+# --- the item a promise is about is found by the trackers own ids -----------------------------------------------------------------
+
+
+def test_a_promise_about_a_jira_item_is_ingested_and_keeps_the_item_in_its_text(tracker):
+    """The store links only the items it holds, so a Jira item stays named in the promise and is not a foreign-key error."""
+    from pm.item_keys import ItemKeys
+
+    (result,) = _ingest(tracker, _record(updates=[("m-1", "I'll have RSA-91 done by 2026-09-24.")]),
+                        item_keys=ItemKeys(("RSA", "CAG")), item_exists=lambda i: i == "RSA-91")
+
+    commitment = tracker.get(result.commitment_id)
+    assert result.status == ADDED and "RSA-91" in commitment.text and commitment.item_id is None
+
+
+def test_a_promise_is_not_tied_to_text_that_only_looks_like_an_item(tracker):
+    from pm.item_keys import ItemKeys
+
+    (result,) = _ingest(tracker, _record(updates=[("m-1", "I'll finish the UTF-8 fix by 2026-09-24.")]), item_keys=ItemKeys(("RSA",)))
+
+    assert tracker.get(result.commitment_id).item_id is None
+
+
+def test_a_promise_is_checked_against_the_ids_of_the_trackers_projects_only(tracker):
+    from pm.item_keys import ItemKeys
+
+    asked = []
+    _ingest(tracker, _record(updates=[("m-1", "I'll do UTF-8, CAG-1 and RSA-91 by 2026-09-24.")]),
+            item_keys=ItemKeys(("RSA", "CAG")), item_exists=lambda i: asked.append(i) or i == "RSA-91")
+
+    assert asked == ["CAG-1", "RSA-91"]
+
+
+def test_the_seeded_items_are_still_found(tracker):
+    from pm.item_keys import ItemKeys
+
+    (result,) = _ingest(tracker, _record(updates=[("m-1", "I'll have PM-016 done by 2026-09-24.")]), item_keys=ItemKeys(("PM",)))
+
+    assert tracker.get(result.commitment_id).item_id == "PM-016"

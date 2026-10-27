@@ -27,6 +27,7 @@ from pathlib import Path
 from pm.channel.gate import COMMITMENT_FEED, log_refusal
 from pm.channel.record import ChannelRecord, RecordRefused, load_record, record_file
 from pm.commitments.store import INGESTED, CommitmentTracker
+from pm.item_keys import SHAPE_ONLY, ItemKeys
 
 ADDED, ALREADY_KNOWN = "added", "already_known"
 NOT_A_COMMITMENT, NO_AUTHOR, NOT_ON_ROSTER, CONSENT_WITHHELD = "not_a_commitment", "no_author", "not_on_roster", "consent_withheld"
@@ -47,7 +48,6 @@ _WEEKDAY = re.compile(r"\b(?:by|on|before|until)\s+(" + "|".join(_WEEKDAYS) + r"
 _END_OF_WEEK = re.compile(r"\b(?:end of (?:the )?week|eow)\b", re.IGNORECASE)
 _TODAY = re.compile(r"\b(?:end of (?:the )?day|eod|today|tonight)\b", re.IGNORECASE)
 _TOMORROW = re.compile(r"\btomorrow\b", re.IGNORECASE)
-_ITEM = re.compile(r"\bPM-\d+\b")
 
 
 def is_commitment(text: str) -> bool:
@@ -95,6 +95,7 @@ def ingest_outcome_record(
     message_info: Callable[[str], MessageInfo | None],
     roster: set[str],
     item_exists: Callable[[str], bool] = lambda _id: True,
+    item_keys: ItemKeys = SHAPE_ONLY,
 ) -> list[IngestResult]:
     """Add each commitment in the record's updates and decisions to the store. Returns what happened to every line
     that was looked at, so nothing is silently skipped."""
@@ -115,7 +116,7 @@ def ingest_outcome_record(
             continue
         made_on = date.fromisoformat(info.posted_at[:10])
         due_iso, due_phrase = resolve_due(line.text, made_on)
-        item = next((m for m in _ITEM.findall(line.text) if item_exists(m)), None)
+        item = next((m for m in item_keys.find(line.text) if item_exists(m)), None)
         commitment, created = tracker.add(
             member_id=info.author_id, text=line.text, made_at=made_on.isoformat(), item_id=item, due_date_iso=due_iso,
             due_date_text=due_phrase, source_message_id=line.message_id, source="outcome",
@@ -139,6 +140,7 @@ def ingest_record_file(
     message_info: Callable[[str], MessageInfo | None],
     roster: set[str],
     item_exists: Callable[[str], bool] = lambda _id: True,
+    item_keys: ItemKeys = SHAPE_ONLY,
 ) -> list[IngestResult]:
     """One record FILE: refused (nothing added, one row in the audit log) unless it is the published contract with the consent
     flag exactly true; otherwise its commitments are added."""
@@ -148,7 +150,7 @@ def ingest_record_file(
         log_refusal(tracker._db_path, path, refusal, consumer=COMMITMENT_FEED)
         status = CONSENT_WITHHELD if refusal.code == "not_allowlisted" else REFUSED
         return [IngestResult(None, status, detail=f"{Path(path).name}: {refusal.reason}")]
-    return ingest_outcome_record(record, tracker=tracker, message_info=message_info, roster=roster, item_exists=item_exists)
+    return ingest_outcome_record(record, tracker=tracker, message_info=message_info, roster=roster, item_exists=item_exists, item_keys=item_keys)
 
 
 def message_lookup(channel_id: str, db_path: str | Path) -> Callable[[str], MessageInfo | None]:
@@ -171,6 +173,7 @@ def ingest_recent_outcomes(
     message_info: Callable[[str], MessageInfo | None],
     roster: set[str],
     item_exists: Callable[[str], bool] = lambda _id: True,
+    item_keys: ItemKeys = SHAPE_ONLY,
 ) -> list[IngestResult]:
     """Read each of the last `days_back` days' outcome records (P1 writes one per channel per day), skipping a day with
     no record, and add what they hold. Reading a day twice adds nothing, so the window can overlap from run to run."""
@@ -179,5 +182,5 @@ def ingest_recent_outcomes(
         path = record_file(output_dir, channel_id, today - timedelta(days=ago))
         if not path.exists():
             continue
-        results += ingest_record_file(path, tracker=tracker, message_info=message_info, roster=roster, item_exists=item_exists)
+        results += ingest_record_file(path, tracker=tracker, message_info=message_info, roster=roster, item_exists=item_exists, item_keys=item_keys)
     return results

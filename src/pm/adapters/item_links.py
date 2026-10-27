@@ -11,24 +11,29 @@ exactly as it is. A tracker with no pages (the mock) gets its text back unchange
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from pm.adapters.tracker import Tracker
+from pm.item_keys import ItemKeys, item_keys_of
 
-_ALREADY_A_LINK_OR_AN_ID = re.compile(r"\[[^\]]*\]\([^)]*\)|(?<![\w/\[-])([A-Z][A-Z0-9_]{1,9})-(\d+)\b(?![\w/\]-])")
+
+@lru_cache(maxsize=8)
+def _link_pattern(projects: tuple[str, ...]) -> re.Pattern[str]:
+    """An existing markdown link (left as it is), or an id of one of these projects that is not part of a longer word, path or dashed run."""
+    return re.compile(rf"\[[^\]]*\]\([^)]*\)|(?<![\w/\[-])({ItemKeys(projects).project_part()})-(\d+)(?![\w/\]-])")
 
 
 def link_items(text: str, tracker: Tracker) -> str:
-    """`text` with each item id of the tracker's projects written as a link. Unchanged for a tracker that has no item pages."""
+    """`text` with each item id of the tracker's projects written as a link. Unchanged for a tracker that has no item pages, or whose projects are not known."""
     url_for = getattr(tracker, "item_url", None)
-    project_keys = getattr(tracker, "project_keys", None)
-    if url_for is None or project_keys is None:
+    projects = item_keys_of(tracker).projects
+    if url_for is None or not projects:
         return text
-    known = set(project_keys())
 
     def link(match: re.Match[str]) -> str:
-        if match.group(1) is None or match.group(1) not in known:  # an existing link, or something that only looks like an id
+        if match.group(1) is None:  # an existing link
             return match.group(0)
         key = f"{match.group(1)}-{match.group(2)}"
         return f"[{key}]({url_for(key)})"
 
-    return _ALREADY_A_LINK_OR_AN_ID.sub(link, text)
+    return _link_pattern(tuple(sorted(projects))).sub(link, text)

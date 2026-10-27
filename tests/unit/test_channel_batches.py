@@ -365,3 +365,46 @@ def test_a_first_sentence_that_fits_is_the_title_without_its_full_stop():
     from pm.channel.batches import _title
 
     assert _title("The deploy to staging failed on the migration step. " + "Then more words follow. " * 6) == "The deploy to staging failed on the migration step"
+
+
+# --- the items a line names are found by the trackers own ids ---------------------------------------------------------------------
+
+
+def _jira_view():
+    from pm.channel.batches import ItemFacts
+    from pm.item_keys import ItemKeys
+
+    return TrackerView(items={"RSA-91": ItemFacts("blocked", None), "CAG-241": ItemFacts("in_progress", "ana")}, keys=ItemKeys(("RSA", "CAG")))
+
+
+def _jira_record(world, **lines):
+    data = record_dict(**{"updates": [], "decisions": [], "blockers": [], "questions": [], **lines})
+    return load_record(world.file(data))
+
+
+def test_a_line_naming_a_jira_item_becomes_a_comment_on_it(world):
+    plan = plan_batches(_jira_record(world, updates=[{"message_id": "j1", "text": "RSA-91 is fixed and in review.", "quote": None}]), _jira_view())
+
+    assert [(c["kind"], c["item_id"]) for c in plan.tracker_items] == [("comment", "RSA-91")]
+
+
+def test_a_jira_item_the_tracker_does_not_have_is_named_in_the_reason(world):
+    record = _jira_record(world, updates=[{"message_id": "j1", "text": "RSA-9999 is fixed.", "quote": None}])
+
+    plan = plan_batches(record, _jira_view())
+
+    assert plan.tracker_items == [] and any("RSA-9999" in s["reason"] for s in plan.skipped)
+
+
+def test_text_that_only_looks_like_an_id_is_not_an_unknown_item(world):
+    record = _jira_record(world, updates=[{"message_id": "j1", "text": "Saved as UTF-8 and RSA-91 is fixed.", "quote": None}])
+
+    plan = plan_batches(record, _jira_view())
+
+    assert [c["item_id"] for c in plan.tracker_items] == ["RSA-91"] and plan.skipped == []
+
+
+def test_a_view_built_from_a_tracker_carries_that_trackers_ids(seeded_db_path):
+    view = TrackerView.from_adapters(TrackerMock(db_path=seeded_db_path), RiskLogMock(db_path=seeded_db_path))
+
+    assert view.keys.projects == ("PM",)

@@ -43,12 +43,12 @@ from spine.approval.proposals import APPLIED, APPROVED, PENDING, REJECTED, Propo
 from pm.approval.audit import AGENT, write_audit
 from pm.channel.gate import BATCHES, log_refusal
 from pm.channel.record import ChannelRecord, Evidence, RecordRefused, load_record
+from pm.item_keys import SHAPE_ONLY, ItemKeys, item_keys_of
 from pm.storage.db import DEFAULT_DB_PATH
 
 CHANNEL_TRACKER_PROPOSAL_TYPE = "channel_tracker_changes"
 CHANNEL_RISK_PROPOSAL_TYPE = "channel_risk_entries"
 TRACKER_SET, RISK_SET = "tracker", "risk"
-_ITEM_ID = re.compile(r"\bPM-\d+\b")
 _TITLE_CHARS = 120
 
 
@@ -82,6 +82,7 @@ class TrackerView:
     items: Mapping[str, ItemFacts]
     risks: tuple[RiskFacts, ...] = ()
     sprints: tuple[SprintFacts, ...] = ()
+    keys: ItemKeys = SHAPE_ONLY  # how the tracker writes an item id, to find the ids a line names
 
     @classmethod
     def from_adapters(cls, tracker, risk_log) -> TrackerView:
@@ -89,6 +90,7 @@ class TrackerView:
             items={i.id: ItemFacts(i.status, i.assignee_id) for i in tracker.list_items()},
             risks=tuple(RiskFacts(r.id, r.related_item_id, r.status) for r in risk_log.list_risks()),
             sprints=tuple(SprintFacts(s.id, s.start_date, s.end_date) for s in tracker.list_sprints()),
+            keys=item_keys_of(tracker),
         )
 
     def sprint_covering(self, day: str) -> str | None:
@@ -136,12 +138,8 @@ def _title(text: str) -> str:
     return first[: _TITLE_CHARS - 1].rsplit(" ", 1)[0].rstrip(" ,;:—–-") + "…"
 
 
-def _named_items(line: Evidence) -> list[str]:
-    seen: list[str] = []
-    for found in _ITEM_ID.findall(f"{line.text} {line.quote or ''}"):
-        if found not in seen:
-            seen.append(found)
-    return seen
+def _named_items(line: Evidence, keys: ItemKeys) -> list[str]:
+    return keys.find(f"{line.text} {line.quote or ''}")
 
 
 def _reference(record: ChannelRecord, line: Evidence) -> dict:
@@ -182,7 +180,7 @@ def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
         plan.skipped.append({"set": set_name, "message_id": line.message_id, "section": line.section, "reason": reason})
 
     for line in _one_per_message(record.evidence()):
-        named = _named_items(line)
+        named = _named_items(line, view.keys)
         known = [i for i in named if i in view.items]
         unknown = [i for i in named if i not in view.items]
         reference = _reference(record, line)

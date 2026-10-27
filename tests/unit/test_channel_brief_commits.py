@@ -156,3 +156,12 @@ def test_the_job_reads_the_channels_configured_repositories_and_the_posted_propo
 
     content = ProposalStore(seeded_db_path).get(result.proposal_id).payload["content"]
     assert "chore: bump the CI image (Ada Lovelace, 2026-10-08)" in content
+
+
+def test_a_commit_names_an_item_only_by_the_ids_of_the_trackers_projects(seeded_db_path, tmp_path):
+    repo = make_repo(tmp_path / "r", [("fix UTF-8 handling, see PM-016", "2026-10-08T10:00:00+05:30"), ("ISO-8601 dates", "2026-10-08T11:00:00+05:30")])
+
+    lines, word = commit_lines([repo], day=date(2026, 10, 8), timezone=TZ, db_path=seeded_db_path)
+
+    assert word == "ok" and [(c.subject, c.item_ref, c.item_known) for c in lines] == [
+        ("fix UTF-8 handling, see PM-016", "PM-016", True), ("ISO-8601 dates", None, None)]

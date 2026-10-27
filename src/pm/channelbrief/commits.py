@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from pm.adapters.code_host_git import CodeHostGit, NotAGitRepository
 from pm.adapters.tracker import ItemNotFoundError
 from pm.adapters.tracker_factory import get_tracker
+from pm.item_keys import item_keys_of
 from pm.state.moments import parse_moment
 
 logger = logging.getLogger(__name__)
@@ -53,12 +54,12 @@ def commit_lines(repos: list[Path], *, day: date, timezone: str, db_path) -> tup
     """The commits made on `day` (the channel's calendar day) in these repositories, oldest first, and a word for the audit: ok | unreadable."""
     if not repos:
         return (), "off"
+    tracker = get_tracker(db_path=db_path)
     try:
-        commits = CodeHostGit(repos).list_commits()
+        commits = CodeHostGit(repos, item_keys_of(tracker)).list_commits()
     except NotAGitRepository as exc:
         logger.warning("channel_brief_commits_unreadable error=%s", exc)
         return (), "unreadable"
-    tracker = get_tracker(db_path=db_path)
     zone = ZoneInfo(timezone)
     lines = []
     for c in commits:

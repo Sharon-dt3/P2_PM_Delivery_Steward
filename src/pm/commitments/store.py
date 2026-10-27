@@ -99,6 +99,8 @@ class CommitmentTracker:
             due_date_text = NO_DATE
         conn = self._connect()
         try:
+            if item_id is not None and conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone() is None:
+                item_id = None  # this store links only items it holds (a foreign key): an item of another tracker (RSA-91) stays named in the promise's text
             if source_message_id is not None:
                 existing = conn.execute("SELECT * FROM commitments WHERE source_message_id = ? AND text = ?",
                                         (source_message_id, text)).fetchone()

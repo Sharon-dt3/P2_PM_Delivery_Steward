@@ -16,6 +16,7 @@ import re
 from datetime import date
 from zoneinfo import ZoneInfo
 
+from pm import item_keys
 from pm.reporting.weekly import _SEVERITY_RANK, TOP_RISKS, WeeklyFacts, grace_days
 from pm.state.current_sprint import choose_current_sprint
 from pm.state.moments import parse_moment
@@ -107,8 +108,8 @@ def unexplained_numbers(facts: WeeklyFacts, text: str) -> set[int]:
     for words in _recorded_text(facts):  # a title or a raw status is what someone wrote in the tracker or the risk log, not something computed: "P1 uses graph ids"
         stripped = re.sub(re.escape(words), " ", stripped, flags=re.IGNORECASE)
     stripped = re.sub(r"\]\(https?://[^)]*\)", "]", stripped)  # the address a link points to is not something the report states
-    stripped = re.sub(r"\b(?:PM|RISK|sprint)-\d+\b", " ", stripped)
-    stripped = re.sub(r"\b[A-Z][A-Z0-9_]{1,9}-\d+\b", " ", stripped)  # an item key of any Jira project (RSA-109): its digits are a name, not a count
+    stripped = re.sub(r"\bsprint-\d+\b", " ", stripped)
+    stripped = re.sub(rf"\b{item_keys.shape()}-\d+\b", " ", stripped)  # an item or risk key of any tracker (RSA-109, RISK-004): its digits are a name, not a count
     stripped = re.sub(r"\d{4}-\d{2}-\d{2}", " ", stripped)
     if facts.sprint:
         stripped = stripped.replace(facts.sprint.display_name, " ")

@@ -20,6 +20,7 @@ from pm.commitments.followup import (
 )
 from pm.commitments.outcomes import ingest_recent_outcomes, message_lookup
 from pm.commitments.store import CommitmentTracker
+from pm.item_keys import item_keys_of
 from pm.seed.build import CHANNEL_ID
 from pm.storage.db import DEFAULT_DB_PATH
 
@@ -62,7 +63,7 @@ def run_commitment_pass(
             channel_id=channel_id, today=moment.astimezone(ZoneInfo(settings.timezone)).date(),
             days_back=int(raw_days) if raw_days.isdigit() else DEFAULT_OUTCOMES_DAYS_BACK, output_dir=outcomes_dir(),
             tracker=CommitmentTracker(db_path), message_info=message_lookup(channel_id, db_path), roster=set(names),
-            item_exists=lambda i: item_status(i) is not None,
+            item_exists=lambda i: item_status(i) is not None, item_keys=item_keys_of(tracker_items),
         )
     return run_followups(
         moment=moment, settings=settings, publisher=publisher if publisher is not None else get_teams_publisher(), db_path=db_path,

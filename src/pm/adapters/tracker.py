@@ -279,6 +279,12 @@ class TrackerMock(Tracker):
             raise ItemNotFoundError(item_id)
         return _row_to_item(row)
 
+    def project_keys(self) -> tuple[str, ...]:
+        """The project part of the ids this tracker holds (PM for PM-031), so item ids are found the same way as for Jira (pm.item_keys)."""
+        with self._conn() as conn:
+            ids = [row[0] for row in conn.execute("SELECT id FROM items")]
+        return tuple(sorted({i.rpartition("-")[0] for i in ids if "-" in i}))
+
     def add_comment(self, item_id: str, body: str, tags: list[str] | None = None) -> ItemComment:
         tags = tags or []
         with self._conn() as conn:
