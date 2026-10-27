@@ -47,6 +47,7 @@ from pm.reporting.morning_brief import (
     _render_facts_block,
     model_failure,
 )
+from pm.reporting.output_budget import tokens_for
 from pm.state.diff import STATUS_CHANGED
 from pm.state.moments import parse_moment
 
@@ -87,7 +88,7 @@ def _section_lines(gateway, prompt, facts: EndOfDayFacts, key: str) -> Grounding
         rendered = prompt.render(
             section_label=_SECTION_LABELS[key], facts_block=facts_block, feedback_block=f"\n{feedback}\n" if feedback else "",
         )
-        draft = generate_structured(gateway, rendered, MorningBriefSectionDraft, tool_name="end_of_day_section")
+        draft = generate_structured(gateway, rendered, MorningBriefSectionDraft, tool_name="end_of_day_section", max_tokens=tokens_for(len(fact_lines)))
         return [FactualLine(text=line.text, message_id=line.reference_id, quote=line.quote) for line in draft.lines]
 
     try:

@@ -33,6 +33,7 @@ from pm.reporting.morning_brief import (
     _unsupported_words,
     model_failure,
 )
+from pm.reporting.output_budget import tokens_for
 from pm.reporting.weekly import WeeklyFacts
 
 logger = logging.getLogger(__name__)
@@ -104,7 +105,7 @@ def _generate_lines(gateway, prompt, items: list[FactLine]) -> GroundingResult:
 
     def generate_fn(feedback: str | None) -> list[FactualLine]:
         rendered = prompt.render(section_label=SECTION_LABEL, facts_block=block, feedback_block=f"\n{feedback}\n" if feedback else "")
-        draft = generate_structured(gateway, rendered, MorningBriefSectionDraft, tool_name="weekly_narrative_lines")
+        draft = generate_structured(gateway, rendered, MorningBriefSectionDraft, tool_name="weekly_narrative_lines", max_tokens=tokens_for(len(items)))
         return [FactualLine(text=line.text, message_id=line.reference_id, quote=line.quote) for line in draft.lines]
 
     return ground_with_retry(generate_fn, lookup, content_check=_check_line_content)

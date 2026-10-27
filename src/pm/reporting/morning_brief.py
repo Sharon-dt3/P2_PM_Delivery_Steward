@@ -86,6 +86,7 @@ from spine.llm.structured import StructuredOutputError, generate_structured
 from spine.prompts.registry import PromptRegistry
 
 from pm.reporting.facts import MorningBriefFacts
+from pm.reporting.output_budget import tokens_for
 
 MORNING_BRIEF_CAPABILITY = "pm08_morning_brief"
 
@@ -391,7 +392,7 @@ def _generate_section_lines(
             feedback_block=feedback_block,
         )
         draft = generate_structured(
-            gateway, rendered, MorningBriefSectionDraft, tool_name="morning_brief_section"
+            gateway, rendered, MorningBriefSectionDraft, tool_name="morning_brief_section", max_tokens=tokens_for(len(items))
         )
         return [
             FactualLine(text=line.text, message_id=line.reference_id, quote=line.quote) for line in draft.lines
