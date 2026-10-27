@@ -159,14 +159,13 @@ def test_a_status_the_tracker_does_not_map_is_reported_even_outside_a_sprint():
 
 
 def test_an_item_added_after_planning_is_judged_against_the_start_of_its_own_sprint():
-    late = NormalizedItem(id="XX-5", title="Late", status="backlog", raw_status="backlog", sprint_id="b", created_at="2026-10-20")
-    early = NormalizedItem(id="XX-6", title="Early for its sprint", status="backlog", raw_status="backlog", sprint_id="a", created_at="2026-10-20")
-    sprints = [sprint("a", "2026-10-19", "2026-10-30"), sprint("b", "2026-10-26", "2026-10-30")]  # created 20 Oct: planning time for a, long before b began
+    # sprint a (more items) began on 19 Oct; sprint b began on 26 Oct. XX-5 was created on 25 Oct: long after a began, but BEFORE b began, so it is not late for its own sprint.
+    created_before_its_sprint_began = NormalizedItem(id="XX-5", title="Early for its sprint", status="backlog", raw_status="backlog", sprint_id="b", created_at="2026-10-25")
+    sprints = [sprint("a", "2026-10-19", "2026-10-30"), sprint("b", "2026-10-26", "2026-10-30")]
 
-    facts, _, problems = _weekly([item(1, "a"), late, early], sprints=sprints)
+    facts, _, problems = _weekly([item(1, "a"), item(2, "a"), created_before_its_sprint_began], sprints=sprints)
 
-    assert [a.item_id for a in facts.added_after_planning] == []  # both were created within two days of, or before, their sprint began
-    assert problems == []
+    assert [s.sprint_id for s in facts.sprints] == ["a", "b"] and facts.added_after_planning == [] and problems == []
 
 
 def test_an_item_created_long_after_its_sprint_started_is_added_after_planning():
