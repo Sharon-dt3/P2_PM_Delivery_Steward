@@ -78,16 +78,26 @@ class RiskLogStore(ABC):
         risk_id). Raises RiskNotFoundError if risk_id doesn't exist."""
 
 
+def runtime_item_columns(conn: sqlite3.Connection, item_id: str | None) -> tuple[str | None, str | None]:
+    """The two columns an item is stored in: `related_item_id` (a foreign key, so only an item this database holds) and `item_key` (the tracker's own key,
+    whichever tracker). An item of another tracker (CAG-241) is kept in `item_key` alone."""
+    if item_id is None:
+        return None, None
+    held = conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone() is not None
+    return (item_id if held else None), item_id
+
+
 def _row_to_risk(row: sqlite3.Row) -> Risk:
+    keys = row.keys()
     return Risk(
         id=row["id"],
         title=row["title"],
         description=row["description"],
         severity=row["severity"],
         status=row["status"],
-        related_item_id=row["related_item_id"],
+        related_item_id=(row["item_key"] if "item_key" in keys else None) or row["related_item_id"],
         opened_at=row["opened_at"],
-        owner=row["owner"] if "owner" in row.keys() else None,  # noqa: SIM118 - sqlite3.Row's `in` tests values, not column names; a database from before 0006 has no such column
+        owner=row["owner"] if "owner" in keys else None,  # a database from before 0006 has no such column
     )
 
 
@@ -125,10 +135,11 @@ class RiskLogMock(RiskLogStore):
             exists = conn.execute("SELECT 1 FROM risks WHERE id = ?", (payload.id,)).fetchone()
             if exists is not None:
                 raise DuplicateRiskError(payload.id)
+            related, item_key = runtime_item_columns(conn, payload.related_item_id)
             conn.execute(
                 """
-                INSERT INTO risks (id, title, description, severity, status, related_item_id, opened_at, owner)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO risks (id, title, description, severity, status, related_item_id, item_key, opened_at, owner)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     payload.id,
@@ -136,7 +147,8 @@ class RiskLogMock(RiskLogStore):
                     payload.description,
                     payload.severity,
                     payload.status,
-                    payload.related_item_id,
+                    related,
+                    item_key,
                     payload.opened_at,
                     payload.owner,
                 ),
@@ -150,9 +162,10 @@ class RiskLogMock(RiskLogStore):
             exists = conn.execute("SELECT 1 FROM risks WHERE id = ?", (risk_id,)).fetchone()
             if exists is None:
                 raise RiskNotFoundError(risk_id)
+            related, item_key = runtime_item_columns(conn, payload.related_item_id)
             conn.execute(
                 """
-                UPDATE risks SET title = ?, description = ?, severity = ?, status = ?, related_item_id = ?, opened_at = ?, owner = ?
+                UPDATE risks SET title = ?, description = ?, severity = ?, status = ?, related_item_id = ?, item_key = ?, opened_at = ?, owner = ?
                 WHERE id = ?
                 """,
                 (
@@ -160,7 +173,8 @@ class RiskLogMock(RiskLogStore):
                     payload.description,
                     payload.severity,
                     payload.status,
-                    payload.related_item_id,
+                    related,
+                    item_key,
                     payload.opened_at,
                     payload.owner,
                     risk_id,

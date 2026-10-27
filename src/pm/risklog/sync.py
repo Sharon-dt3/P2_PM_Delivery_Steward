@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pm.adapters.risk_log import Risk
+from pm.adapters.risk_log import Risk, runtime_item_columns
 from pm.risklog.csv_store import CsvRiskLog, RiskLogDataError, validate_risks
 from pm.risklog.remote import RemoteRiskLog, RemoteUnavailableError
 from pm.storage.db import get_connection, run_migrations
@@ -125,10 +125,14 @@ class RiskLogSync:
         conn = get_connection(self._db)
         try:
             conn.execute("DELETE FROM risks")
+            rows = []
+            for r in risks:
+                related, item_key = runtime_item_columns(conn, r.related_item_id)
+                rows.append((r.id, r.title, r.description, r.severity, r.status, related, item_key, r.opened_at, r.owner))
             conn.executemany(
-                "INSERT INTO risks (id, title, description, severity, status, related_item_id, opened_at, owner) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [(r.id, r.title, r.description, r.severity, r.status, r.related_item_id, r.opened_at, r.owner) for r in risks],
+                "INSERT INTO risks (id, title, description, severity, status, related_item_id, item_key, opened_at, owner) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
             )
             conn.commit()
         finally:
