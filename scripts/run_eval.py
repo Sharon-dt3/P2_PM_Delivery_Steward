@@ -73,10 +73,12 @@ MODEL_ENV_NAMES = ("LLM_PROVIDER", "AWS_REGION", "AWS_DEFAULT_REGION", "BEDROCK_
 
 
 def isolate_from_the_outside_world() -> None:
-    """An eval run never posts to Teams, never touches the Supabase mirror and never rewrites the risk log, whatever the environment holds. The cases pass their
-    own spy publishers and policies; this makes sure that nothing that reaches for the real ones can find them."""
+    """An eval run never posts to Teams, never touches the Supabase mirror, never rewrites the risk log and never reads a real tracker, whatever the environment
+    holds. The cases pass their own spy publishers and policies; this makes sure that nothing that reaches for the real ones can find them. The cases measure the
+    seeded project: with PM_TRACKER=jira in the environment (the live setting) they would be measuring DT3's Jira, and fail for reasons that are not the code's."""
     os.environ.update({"TEAMS_PUBLISHER_MODE": "mock", "POWER_AUTOMATE_FLOW_URL": "", "PM_SUPABASE_MIRROR": "0", "SUPABASE_DB_URL": "",
-                       "PM_RISK_LOG_SYNC": "0", "PM_AUTO_APPROVE": "0", "PM_CHANNEL_BRIEFS": "", "PM_WEEKLY_REPORT": "", "PM_COMMITMENT_FOLLOWUP": "0"})
+                       "PM_RISK_LOG_SYNC": "0", "PM_AUTO_APPROVE": "0", "PM_CHANNEL_BRIEFS": "", "PM_WEEKLY_REPORT": "", "PM_COMMITMENT_FOLLOWUP": "0",
+                       "PM_TRACKER": "mock"})
 
 
 def load_model_settings(env_path: Path) -> None:

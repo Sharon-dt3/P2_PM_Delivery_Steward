@@ -205,7 +205,8 @@ def test_the_readme_script_writes_and_checks(tmp_path, monkeypatch, capsys):
 def test_an_eval_run_pins_everything_that_could_post_mirror_or_rewrite_whatever_the_environment_holds(monkeypatch):
     module = script("run_eval")
     for name, value in {"TEAMS_PUBLISHER_MODE": "power_automate", "POWER_AUTOMATE_FLOW_URL": "https://example.invalid/flow", "PM_SUPABASE_MIRROR": "1",
-                        "SUPABASE_DB_URL": "postgresql://x", "PM_RISK_LOG_SYNC": "1", "PM_AUTO_APPROVE": "1", "PM_CHANNEL_BRIEFS": "a,b", "PM_WEEKLY_REPORT": "1"}.items():
+                        "SUPABASE_DB_URL": "postgresql://x", "PM_RISK_LOG_SYNC": "1", "PM_AUTO_APPROVE": "1", "PM_CHANNEL_BRIEFS": "a,b", "PM_WEEKLY_REPORT": "1",
+                        "PM_TRACKER": "jira"}.items():
         monkeypatch.setenv(name, value)
 
     module.isolate_from_the_outside_world()
@@ -213,6 +214,7 @@ def test_an_eval_run_pins_everything_that_could_post_mirror_or_rewrite_whatever_
     assert os.environ["TEAMS_PUBLISHER_MODE"] == "mock" and os.environ["POWER_AUTOMATE_FLOW_URL"] == "" and os.environ["PM_SUPABASE_MIRROR"] == "0"
     assert os.environ["SUPABASE_DB_URL"] == "" and os.environ["PM_RISK_LOG_SYNC"] == "0" and os.environ["PM_AUTO_APPROVE"] == "0"
     assert os.environ["PM_CHANNEL_BRIEFS"] == "" and os.environ["PM_WEEKLY_REPORT"] == ""
+    assert os.environ["PM_TRACKER"] == "mock"  # the cases measure the seeded project, never DT3's Jira
 
 
 def test_only_the_models_own_settings_are_read_from_the_env_file_and_never_the_rest(tmp_path, monkeypatch):
