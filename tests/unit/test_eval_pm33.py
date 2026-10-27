@@ -302,6 +302,8 @@ def test_live_runtime_data_and_the_results_file_do_not_make_a_run_dirty(tmp_path
     module = _repo_with_live_files(tmp_path, monkeypatch)
     for name in ("risk_log/risks.csv", "data/logs/llm_calls.jsonl", "eval/results.jsonl"):
         (tmp_path / name).write_text("two\n")
+    (tmp_path / "data/cache/llm").mkdir(parents=True)
+    (tmp_path / "data/cache/llm/new.json").write_text("{}")  # an untracked file the services made
 
     assert module.code_revision()["dirty"] is False
 
@@ -312,5 +314,12 @@ def test_a_changed_code_file_or_readme_makes_a_run_dirty(tmp_path, monkeypatch):
     assert module.code_revision()["dirty"] is True
     (tmp_path / "src/code.py").write_text("one\n")
     (tmp_path / "README.md").write_text("two\n")
+
+    assert module.code_revision()["dirty"] is True
+
+
+def test_a_new_file_that_is_not_committed_makes_a_run_dirty(tmp_path, monkeypatch):
+    module = _repo_with_live_files(tmp_path, monkeypatch)
+    (tmp_path / "src/new_module.py").write_text("x = 1\n")
 
     assert module.code_revision()["dirty"] is True

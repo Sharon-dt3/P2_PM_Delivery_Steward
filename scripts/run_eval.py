@@ -100,12 +100,12 @@ def bedrock_model_label() -> str:
 
 def code_revision() -> dict:
     """The git revision this run is on, and whether tracked CODE differs from it. The results file does not count (every run changes it), and neither does the
-    runtime data a live checkout keeps changing: the risk log the lead edits and the model-call log. The cases run on frozen fixtures, so those never move a number."""
+    runtime data a live checkout keeps changing: the risk log the lead edits and everything under data/ (the model cache and logs, reports). The cases run on frozen fixtures, so those never move a number."""
     def git(*args: str) -> str | None:
         done = subprocess.run(["git", *args], cwd=_REPO_ROOT, capture_output=True, text=True, check=False)
         return done.stdout.strip() if done.returncode == 0 else None
 
-    status = git("status", "--porcelain", "--", ".", ":!eval/results.jsonl", ":!risk_log/risks.csv", ":!data/logs")
+    status = git("status", "--porcelain", "--", ".", ":!eval/results.jsonl", ":!risk_log/risks.csv", ":!data")
     return {"revision": git("rev-parse", "--short", "HEAD"), "dirty": bool(status)}
 
 
