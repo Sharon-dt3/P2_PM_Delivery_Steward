@@ -269,3 +269,48 @@ def test_a_metric_that_failed_on_the_real_model_is_stated_in_words_with_the_firs
     assert "**GC2-fabricated-claim-count failed**: measured 2, target at most 0." in text
     assert "The first problem found: live model brief: blockers: a line that is not grounded." in text
     assert "Failing in that run" not in render([full_record(), full_record(model="bedrock:x")])
+
+
+# --- "dirty" means the code differs, not the live runtime data -----------------------------------------------------------------------------------
+
+
+def _repo_with_live_files(tmp_path, monkeypatch):
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.test", *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    for name in ("src/code.py", "risk_log/risks.csv", "data/logs/llm_calls.jsonl", "eval/results.jsonl", "README.md"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("one\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "first")
+    module = script("run_eval")
+    monkeypatch.setattr(module, "_REPO_ROOT", tmp_path)
+    return module
+
+
+def test_a_clean_checkout_is_not_dirty(tmp_path, monkeypatch):
+    module = _repo_with_live_files(tmp_path, monkeypatch)
+
+    assert module.code_revision()["dirty"] is False and module.code_revision()["revision"]
+
+
+def test_live_runtime_data_and_the_results_file_do_not_make_a_run_dirty(tmp_path, monkeypatch):
+    module = _repo_with_live_files(tmp_path, monkeypatch)
+    for name in ("risk_log/risks.csv", "data/logs/llm_calls.jsonl", "eval/results.jsonl"):
+        (tmp_path / name).write_text("two\n")
+
+    assert module.code_revision()["dirty"] is False
+
+
+def test_a_changed_code_file_or_readme_makes_a_run_dirty(tmp_path, monkeypatch):
+    module = _repo_with_live_files(tmp_path, monkeypatch)
+    (tmp_path / "src/code.py").write_text("two\n")
+    assert module.code_revision()["dirty"] is True
+    (tmp_path / "src/code.py").write_text("one\n")
+    (tmp_path / "README.md").write_text("two\n")
+
+    assert module.code_revision()["dirty"] is True
