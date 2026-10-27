@@ -200,4 +200,4 @@ def test_with_a_current_sprint_the_weekly_report_has_something_to_measure(seeded
     after = facts()
 
     assert (after.sprint.sprint_id, after.sprint.day_number, after.sprint.total_days, after.sprint.total_items) == ("sprint-14", 4, 14, 2)
-    assert [b.item_id for b in after.blocked] == ["PM-014", "PM-015"]
+    assert {b.item_id for b in after.blocked} == {"PM-014", "PM-015", "PM-023", "PM-024"}  # every blocked item in every project, in the sprint or not

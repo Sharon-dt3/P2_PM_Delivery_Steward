@@ -76,14 +76,16 @@ def test_the_brief_the_weekly_report_and_its_check_all_pick_the_same_sprint_when
     assert check_report(weekly, render_weekly_report(weekly, None), end, start, previous) == []  # it used to disagree with its own check and be refused
 
 
-def test_the_brief_and_the_weekly_report_say_that_other_sprints_are_also_running_without_a_number():
+def test_the_brief_says_that_other_sprints_are_also_running_and_the_weekly_report_lists_every_one():
     end = overlapping()
     start = snapshot(end.sprints, [item(1, "1")], "2026-10-20T03:00:00+00:00")
     previous = snapshot(end.sprints, [item(1, "1")], "2026-10-13T03:00:00+00:00")
     brief = generate_morning_brief(compute_morning_brief_facts(end), ScriptedGateway()).content
     weekly = render_weekly_report(compute_weekly_facts(end, start, previous), None)
     assert "More than one sprint is under way across these projects; this is the one with the most items." in brief
-    assert "More than one sprint is under way across these projects; this report covers the one with the most items." in weekly
+    assert "More than one sprint" not in weekly  # the weekly report is about all of them, so it does not pick one
+    assert "- Sprint 2 (2), day 2 of 5: 1 of 3 items done." in weekly and "- Sprint 1 (1), day 2 of 5: 0 of 1 item done." in weekly
+    assert weekly.index("Sprint 2 (2)") < weekly.index("Sprint 1 (1)")  # the one with the most items first
 
 
 def test_with_one_sprint_nothing_is_added_to_the_brief_or_the_weekly_report():
@@ -102,3 +104,87 @@ def test_the_check_agrees_with_the_report_whatever_order_the_sprints_are_listed_
     weekly = compute_weekly_facts(end, start, previous)
     assert weekly.sprint.sprint_id == "2"
     assert check_report(weekly, render_weekly_report(weekly, None), end, start, previous) == []
+
+
+# --- the weekly report covers every project, not the one chosen sprint --------------------------------------------------------------------------------
+
+
+def _weekly(items, sprints=None, at=TODAY):
+    sprints = sprints if sprints is not None else [sprint("1"), sprint("2")]
+    end = snapshot(sprints, items, at)
+    start = snapshot(sprints, [i for i in items if i.id == "XX-1"], "2026-10-20T03:00:00+00:00")
+    previous = snapshot(sprints, [i for i in items if i.id == "XX-1"], "2026-10-13T03:00:00+00:00")
+    facts = compute_weekly_facts(end, start, previous)
+    return facts, render_weekly_report(facts, None), check_report(facts, render_weekly_report(facts, None), end, start, previous)
+
+
+def item_blocked(n, sprint_id="none", since="2026-05-25"):
+    return NormalizedItem(id=f"XX-{n}", title=f"Title {n}", status="blocked", raw_status="blocked", sprint_id=sprint_id, created_at="2026-10-01", blocked_since=since)
+
+
+def test_every_current_sprint_is_a_figure_of_its_own_and_the_report_recomputes():
+    facts, text, problems = _weekly([item(1, "1"), item(2, "2"), item(3, "2", "done")])
+
+    assert problems == []
+    keys = {f.key: f.value for f in facts.figures}
+    assert (keys["sprint.2.total_items"], keys["sprint.2.done_items"], keys["sprint.1.total_items"], keys["sprint.1.done_items"]) == (2, 1, 1, 0)
+    assert [s.sprint_id for s in facts.sprints] == ["2", "1"] and facts.sprint.sprint_id == "2"
+
+
+def test_a_blocked_item_in_no_sprint_is_still_a_decision_the_client_must_make():
+    facts, text, problems = _weekly([item(1, "1"), item_blocked(9)])
+
+    assert [b.item_id for b in facts.blocked] == ["XX-9"] and "Nothing is blocked" not in text and "XX-9 blocked since 2026-05-25" in text
+    assert problems == []
+
+
+def test_a_blocked_item_in_a_finished_sprint_is_still_blocked():
+    facts, text, _ = _weekly([item(1, "1"), item_blocked(9, sprint_id="old")], sprints=[sprint("1"), sprint("old", "2026-09-01", "2026-09-05")])
+
+    assert [b.item_id for b in facts.blocked] == ["XX-9"]
+
+
+def test_nothing_blocked_anywhere_says_so():
+    _, text, problems = _weekly([item(1, "1"), item(2, "2")])
+
+    assert "- Nothing is blocked." in text and problems == []
+
+
+def test_a_status_the_tracker_does_not_map_is_reported_even_outside_a_sprint():
+    odd = NormalizedItem(id="XX-7", title="Odd", status="UNMAPPED", raw_status="Waiting on vendor", sprint_id="none", created_at="2026-10-01")
+
+    facts, text, problems = _weekly([item(1, "1"), odd])
+
+    assert [u.item_id for u in facts.unmapped] == ["XX-7"] and "XX-7 has a status the tracker does not map" in text and problems == []
+
+
+def test_an_item_added_after_planning_is_judged_against_the_start_of_its_own_sprint():
+    late = NormalizedItem(id="XX-5", title="Late", status="backlog", raw_status="backlog", sprint_id="b", created_at="2026-10-20")
+    early = NormalizedItem(id="XX-6", title="Early for its sprint", status="backlog", raw_status="backlog", sprint_id="a", created_at="2026-10-20")
+    sprints = [sprint("a", "2026-10-19", "2026-10-30"), sprint("b", "2026-10-26", "2026-10-30")]  # created 20 Oct: planning time for a, long before b began
+
+    facts, _, problems = _weekly([item(1, "a"), late, early], sprints=sprints)
+
+    assert [a.item_id for a in facts.added_after_planning] == []  # both were created within two days of, or before, their sprint began
+    assert problems == []
+
+
+def test_an_item_created_long_after_its_sprint_started_is_added_after_planning():
+    added = NormalizedItem(id="XX-5", title="Late", status="backlog", raw_status="backlog", sprint_id="a", created_at="2026-10-25")
+
+    facts, _, problems = _weekly([item(1, "a"), added], sprints=[sprint("a", "2026-10-19", "2026-10-30")])
+
+    assert [a.item_id for a in facts.added_after_planning] == ["XX-5"] and problems == []
+
+
+def test_items_in_no_current_sprint_are_not_counted_by_status():
+    facts, text, _ = _weekly([item(1, "1"), item(2, "none", "done"), item(3, "gone")])
+
+    assert facts.by_status == {"backlog": 1}
+
+
+def test_one_sprint_reads_exactly_as_before():
+    _, text, problems = _weekly([item(1, "1"), item(2, "1", "done")], sprints=[sprint("1")])
+
+    assert "- Sprint 1 (1), day 2 of 5: 1 of 2 items done." in text and "By status (this sprint):" in text
+    assert "Added after planning" not in text.replace("No item was added after planning", "") and problems == []

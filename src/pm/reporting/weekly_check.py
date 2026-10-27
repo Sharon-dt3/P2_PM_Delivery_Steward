@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from pm import item_keys
 from pm.reporting.weekly import _SEVERITY_RANK, TOP_RISKS, WeeklyFacts, grace_days
-from pm.state.current_sprint import choose_current_sprint
+from pm.state.current_sprint import current_sprints
 from pm.state.moments import parse_moment
 from pm.state.snapshot import UNMAPPED, ProjectSnapshot
 
@@ -31,13 +31,15 @@ def recompute_figures(end: ProjectSnapshot, start: ProjectSnapshot, previous: Pr
     today = _day(end)
     figures: dict[str, int] = {"grace_days": grace_days()}
 
-    sprint, _ = choose_current_sprint(end, today)  # the same rule the report uses; it used to take the last match where the report took the first
-    members = [item for item in end.items if sprint is not None and item.sprint_id == sprint.id]
-    if sprint is not None:
-        figures["sprint.day"] = (today - date.fromisoformat(sprint.start_date)).days + 1
-        figures["sprint.total_days"] = (date.fromisoformat(sprint.end_date) - date.fromisoformat(sprint.start_date)).days + 1
-        figures["sprint.total_items"] = len(members)
-        figures["sprint.done_items"] = len([item for item in members if item.status == "done"])
+    running = current_sprints(end, today)  # every sprint under way, as the report lists them
+    sprint_start = {sprint.id: sprint.start_date for sprint in running}
+    members = [item for item in end.items if item.sprint_id in sprint_start]
+    for sprint in running:
+        in_sprint = [item for item in end.items if item.sprint_id == sprint.id]
+        figures[f"sprint.{sprint.id}.day"] = (today - date.fromisoformat(sprint.start_date)).days + 1
+        figures[f"sprint.{sprint.id}.total_days"] = (date.fromisoformat(sprint.end_date) - date.fromisoformat(sprint.start_date)).days + 1
+        figures[f"sprint.{sprint.id}.total_items"] = len(in_sprint)
+        figures[f"sprint.{sprint.id}.done_items"] = len([item for item in in_sprint if item.status == "done"])
     for item in members:
         key = f"status.{item.status}"
         figures[key] = figures.get(key, 0) + 1
@@ -54,20 +56,19 @@ def recompute_figures(end: ProjectSnapshot, start: ProjectSnapshot, previous: Pr
         figures["velocity_change_percent"] = abs(round((len(this_week) - len(week_before)) / len(week_before) * 100))
 
     late = 0
-    if sprint is not None:
-        for item in members:
-            if (date.fromisoformat(item.created_at[:10]) - date.fromisoformat(sprint.start_date)).days > grace_days():
-                late += 1
+    for item in members:
+        if (date.fromisoformat(item.created_at[:10]) - date.fromisoformat(sprint_start[item.sprint_id])).days > grace_days():
+            late += 1
     figures["added_after_planning"] = late
     existed_at_start = {item.id for item in start.items}
     figures["added_this_week"] = len([item for item in members if item.id not in existed_at_start])
 
-    blocked = [item for item in members if item.status == "blocked"]
+    blocked = [item for item in end.items if item.status == "blocked"]  # every project, in a sprint or not
     figures["blocked"] = len(blocked)
     for item in blocked:
         if item.blocked_since:
             figures[f"blocked_days.{item.id}"] = (today - date.fromisoformat(item.blocked_since[:10])).days
-    figures["unmapped"] = len([item for item in members if item.status == UNMAPPED])
+    figures["unmapped"] = len([item for item in end.items if item.status == UNMAPPED])
     open_risks = [risk for risk in end.risks if risk.status == "open"]
     figures["top_risks"] = min(len(open_risks), TOP_RISKS)
     return figures
@@ -111,9 +112,9 @@ def unexplained_numbers(facts: WeeklyFacts, text: str) -> set[int]:
     stripped = re.sub(r"\bsprint-\d+\b", " ", stripped)
     stripped = re.sub(rf"\b{item_keys.shape()}-\d+\b", " ", stripped)  # an item or risk key of any tracker (RSA-109, RISK-004): its digits are a name, not a count
     stripped = re.sub(r"\d{4}-\d{2}-\d{2}", " ", stripped)
-    if facts.sprint:
-        stripped = stripped.replace(facts.sprint.display_name, " ")
-        stripped = stripped.replace(f"({facts.sprint.sprint_id})", " ")  # the report names a sprint as "Sprint 2 - Design (1667)": a tracker's own id for it, not a count
+    for sprint in [*([facts.sprint] if facts.sprint else []), *facts.sprints]:
+        stripped = stripped.replace(sprint.display_name, " ")
+        stripped = stripped.replace(f"({sprint.sprint_id})", " ")  # the report names a sprint as "Sprint 2 - Design (1667)": a tracker's own id for it, not a count
     stripped = re.sub(r"(?m)^\d+\. ", " ", stripped)
     allowed = {int(f.value) for f in facts.figures if isinstance(f.value, (int, float))}
     # A model line may quote a recorded title in plainer case or in part ("... a recurring 403 Forbidden error"), so a number that is written inside a recorded
