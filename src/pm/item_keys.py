@@ -46,10 +46,10 @@ class ItemKeys:
     projects: tuple[str, ...] | None = None
 
     def project_part(self) -> str:
-        """The pattern for the part of a key before the dash: the tracker's own projects (longest first, so one never matches inside another)."""
+        """The pattern for the part of a key before the dash: the tracker's own projects, each matched as plain text (the dash that must follow settles RSA against RSAX)."""
         if not self.projects:
             return shape()
-        return "(?:" + "|".join(re.escape(p) for p in sorted(set(self.projects), key=lambda p: (-len(p), p))) + ")"
+        return "(?:" + "|".join(re.escape(p) for p in sorted(set(self.projects))) + ")"
 
     def pattern(self) -> re.Pattern[str]:
         """A key in running text: not part of a longer word or of a longer dashed run, so `ABC-RSA-91` and `RSA-91-x` name no item."""
