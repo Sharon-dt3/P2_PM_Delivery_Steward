@@ -113,9 +113,37 @@ def audit_trail(proposal_id: str, *, db_path: str | Path = DEFAULT_DB_PATH) -> A
     )
 
 
+def original_as_text(original: dict) -> str:
+    """What the agent proposed, in words. A message has its text in `content`; a risk-log proposal has no text of its own (a description, an impact, a mitigation),
+    and a batch from a channel record is a list of items. Anything else is shown whole rather than as nothing: an audit trail that prints an empty "originally
+    proposed" cannot answer the one question it exists for."""
+    if original.get("content"):
+        return original["content"]
+    if original.get("description") and original.get("impact"):
+        lines = [f"Description: {original['description']}", f"Impact: {original['impact']}"]
+        if original.get("mitigation"):
+            lines.append(f"Mitigation: {original['mitigation']}")
+        return "\n".join(lines)
+    items = original.get("items")
+    if isinstance(items, list) and items:
+        out = []
+        for item in items:
+            kind = item.get("kind", "item")
+            if kind == "comment":
+                out.append(f"- comment on {item.get('item_id', '?')}: {item.get('body', '')}")
+            elif kind == "create":
+                out.append(f"- create an item: {item.get('title', '')}")
+            elif kind == "new_risk":
+                out.append(f"- risk entry about {item.get('related_item_id') or 'no item'}: {item.get('title', '')}")
+            else:
+                out.append("- " + json.dumps(item, ensure_ascii=False, default=str))
+        return "\n".join(out)
+    return json.dumps(original, indent=2, ensure_ascii=False, default=str) if original else ""
+
+
 def describe(trail: AuditTrail) -> str:
     """The trail as plain text: who decided, when, what was proposed, what was applied."""
-    original = trail.original_proposal.get("content", "")
+    original = original_as_text(trail.original_proposal)
     lines = [f"Proposal {trail.proposal_id} ({trail.type}), created {trail.created_at}."]
     if trail.status == PENDING:
         lines.append("Awaiting a decision: nobody has approved or rejected it yet.")
