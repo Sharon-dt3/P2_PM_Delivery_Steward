@@ -35,6 +35,7 @@ from pm.commitments.store import (
     ESCALATED,
     FULFILLED,
     NUDGED,
+    OPEN,
     OVERDUE,
     CommitmentTracker,
 )
@@ -520,6 +521,78 @@ def test_a_commitment_that_came_from_an_outcome_record_is_followed_up_the_same_w
     results = w.run()
 
     assert w.by_commitment(results, c.id, "nudge")[0].status == fu.SENT and "wizard copy" in w.sent()[0]["content"]
+
+
+# --- a promise about an item of another tracker (Jira) -------------------------------------------------------------------------------
+
+
+def _jira_promise(w, due="2026-09-19"):
+    c, _ = w.tracker.add(member_id="aisha.rahman", text="I'll have RSA-91 done by 2026-09-19.", made_at="2026-09-17", item_id="RSA-91",
+                         due_date_iso=due, source_message_id="m-jira", source="outcome")
+    w.reminded_before("aisha.rahman")
+    return c
+
+
+def test_a_promise_about_a_jira_item_that_is_done_is_closed_not_chased(w):
+    c = _jira_promise(w)
+    w.status = lambda item: "done" if item == "RSA-91" else None
+
+    results = w.run()
+
+    assert w.by_commitment(results, c.id)[0].status == fu.FULFILLED_STATUS and w.tracker.get(c.id).status == FULFILLED
+    assert w.sent() == [] and w.tracker.event(c.id, FULFILLED)["detail"] == "RSA-91 is done"
+
+
+def test_a_promise_about_a_jira_item_still_in_progress_is_reminded(w):
+    c = _jira_promise(w)
+    w.status = lambda item: "in_progress" if item == "RSA-91" else None
+
+    results = w.run()
+
+    assert w.by_commitment(results, c.id, "nudge")[0].status == fu.SENT and w.tracker.get(c.id).status == OPEN
+
+
+def test_a_tracker_that_cannot_be_read_closes_nothing_and_chases_nobody(w):
+    c = _jira_promise(w)
+
+    def unreadable(item):
+        raise RuntimeError("Jira did not answer")
+
+    w.status = unreadable
+
+    results = [r for r in w.run() if r.commitment_id == c.id]
+
+    assert [r.status for r in results] == [fu.ITEM_UNREADABLE] and w.tracker.get(c.id).status == OPEN
+    assert not [m for m in w.sent() if m["target"] == "aisha.rahman"]
+    assert w.tracker.events(c.id) == []
+
+
+def test_a_promise_about_no_item_never_asks_the_tracker(w):
+    asked = []
+    w.status = lambda item: asked.append(item)
+    w.tracker.add(member_id="aisha.rahman", text="I'll do it by 2026-09-19.", made_at="2026-09-17", due_date_iso="2026-09-19", source_message_id="m-n", source="outcome")
+
+    w.run()
+
+    assert "RSA-91" not in asked
+
+
+def test_a_waiting_reminder_is_held_if_the_trackers_answer_cannot_be_read(w, monkeypatch):
+    from pm.commitments import delivery
+
+    nudge = w.by_commitment(w.run(), 3, "nudge")[0]
+    proposal = w.store.get(nudge.proposal_id)
+
+    def unreadable(_db):
+        def status(_item):
+            raise RuntimeError("Jira did not answer")
+        return status
+
+    monkeypatch.setattr(delivery, "_item_status", unreadable)
+
+    problem = delivery.pre_send_problem(proposal, w.db, FRI)
+
+    assert problem is not None and "could not be read" in problem
 
 
 # --- a dry run ----------------------------------------------------------------------------------------------------------------------------

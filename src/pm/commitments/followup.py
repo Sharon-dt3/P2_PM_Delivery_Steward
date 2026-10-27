@@ -25,6 +25,7 @@ environment variables override them for this agent.
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -57,6 +58,8 @@ from pm.scheduling.config import P1_CHANNEL_CONFIG_DIR
 from pm.seed.build import CHANNEL_ID
 from pm.storage.db import DEFAULT_DB_PATH
 
+logger = logging.getLogger(__name__)
+
 ENV_NUDGE_DAYS = "PM_COMMITMENT_NUDGE_DAYS_BEFORE"
 ENV_ESCALATION_DAYS = "PM_COMMITMENT_ESCALATION_DAYS"
 ENV_LEAD = "PM_LEAD_ID"
@@ -67,6 +70,7 @@ SENT, AWAITING_APPROVAL, REJECTED_STATUS, REFUSED, SEND_FAILED = "sent", "awaiti
 CAP_REACHED, CAP_UNAVAILABLE, QUEUED = "cap_reached", "cap_unavailable", "queued_behind_another_reminder"
 EXCLUDED, NON_WORKING_DAY, NOT_DUE, NO_DATE, ALREADY_DONE, RECORDED = "excluded", "skipped_non_working_day", "not_due", "no_date", "already_done", "recorded"
 NO_LEAD, WAITING, FULFILLED_STATUS, WOULD_SEND, WOULD_AWAIT = "no_lead", "waiting_a_day", "fulfilled", "would_send", "would_await_approval"
+ITEM_UNREADABLE = "item_status_unreadable"  # the tracker could not say whether the item is done: the commitment is neither closed nor chased on a guess
 
 
 def _whole_number(raw: str, name: str) -> int:
@@ -158,10 +162,15 @@ class _Run:
         return self.names.get(member_id)
 
     def _one(self, c: TrackedCommitment) -> list[FollowupResult]:
-        if not is_open(c, self.item_status):
+        try:
+            still_open = is_open(c, self.item_status)
+        except Exception as exc:  # noqa: BLE001 - a tracker that cannot be read must not close a promise, or remind someone about finished work, on a guess
+            logger.warning("commitment_item_status_unreadable commitment=%s item=%s error=%s: %s", c.id, c.item, type(exc).__name__, exc)
+            return [FollowupResult(c.id, c.member_id, "none", ITEM_UNREADABLE, f"{c.item} could not be read from the tracker, so nothing is done about it this run")]
+        if not still_open:
             if not self.dry_run:
-                self.tracker.close(c.id, status=FULFILLED, day=self.today_iso, detail=f"{c.item_id} is done")
-            return [FollowupResult(c.id, c.member_id, "fulfilled", FULFILLED_STATUS, f"{c.item_id} is done")]
+                self.tracker.close(c.id, status=FULFILLED, day=self.today_iso, detail=f"{c.item} is done")
+            return [FollowupResult(c.id, c.member_id, "fulfilled", FULFILLED_STATUS, f"{c.item} is done")]
         due_text = effective_due(c)
         if due_text is None:
             return [FollowupResult(c.id, c.member_id, "none", NO_DATE, "it gave no day to hold it to")]
@@ -205,7 +214,7 @@ class _Run:
         content = messages.escalation_text(
             c, owner_name=self._name(c.member_id), due=due_text, overdue_days=overdue_days,
             threshold_days=self.settings.escalation_threshold_days, nudge_day=nudged["day"],
-            item_status=self.item_status(c.item_id) if c.item_id else None,
+            item_status=self.item_status(c.item) if c.item else None,
         )
         first_ever = not self.tracker.ever_escalated_about(c.member_id)
         return self._send(c, ESCALATION_PROPOSAL_TYPE, f"commitment_escalation:{c.id}", lead, content, first_ever, "escalation",
@@ -247,7 +256,7 @@ class _Run:
                 "delivery": "direct_message", "cap": self.settings.cap_per_person_per_day, "ledger_key": key,
             }
             refs = [f"commitment:{c.id}", *([f"message:{c.source_message_id}"] if c.source_message_id else []),
-                    *([f"item:{c.item_id}"] if c.item_id else [])]
+                    *([f"item:{c.item}"] if c.item else [])]
             proposal = self.store.create(type=proposal_type, payload=payload, original_model_output=payload, source_refs=refs, idempotency_key=key)
             service.write_audit(self.db_path, actor=service.AGENT, action="proposal.created", proposal_id=proposal.id,
                                 details={"type": proposal_type, "recipient": recipient, "commitment": c.id})

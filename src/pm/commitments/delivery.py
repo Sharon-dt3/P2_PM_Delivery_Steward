@@ -47,7 +47,11 @@ def pre_send_problem(proposal: Proposal, db_path: str | Path, now: datetime) -> 
         commitment = CommitmentTracker(db_path).get(int(payload["commitment_id"]))
     except (CommitmentNotFoundError, KeyError, ValueError):
         return "the commitment this was about is not on record"
-    if not is_open(commitment, _item_status(db_path)):
+    try:
+        still_open = is_open(commitment, _item_status(db_path))
+    except Exception as exc:  # noqa: BLE001 - not knowing whether the work is done is a reason to hold the reminder, not to send it
+        return f"{commitment.item} could not be read from the tracker, so nothing is sent now ({type(exc).__name__})"
+    if not still_open:
         return "the commitment has been closed since this was planned, so nobody is chased about it"
 
     if proposal.type != NUDGE_PROPOSAL_TYPE:

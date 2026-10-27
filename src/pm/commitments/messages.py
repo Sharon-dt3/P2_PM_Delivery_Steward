@@ -31,7 +31,7 @@ def escalation_text(
     nudge_day: str, item_status: str | None,
 ) -> str:
     owner = owner_name or commitment.member_id
-    item = f" It is tied to {commitment.item_id}, which is {item_status}." if commitment.item_id and item_status else ""
+    item = f" It is tied to {commitment.item}, which is {item_status}." if commitment.item and item_status else ""
     source = f" Source message: {commitment.source_message_id}." if commitment.source_message_id else ""
     return (
         f'Overdue commitment for the delivery lead: {owner} committed on {commitment.made_at} to: "{commitment.text}" '

@@ -60,7 +60,7 @@ def _bucket(days_to_due: int | None, overdue: int | None) -> str:
 def is_open(commitment: TrackedCommitment, item_status: Callable[[str], str | None]) -> bool:
     if commitment.status != OPEN:
         return False
-    return not (commitment.item_id and item_status(commitment.item_id) == "done")
+    return not (commitment.item and item_status(commitment.item) == "done")
 
 
 def ageing_view(
@@ -80,7 +80,7 @@ def ageing_view(
         rows.append(AgeingRow(
             commitment=commitment, owner=names.get(commitment.member_id, commitment.member_id), due=due_text,
             open_days=(today - date.fromisoformat(commitment.made_at[:10])).days, days_to_due=to_due, overdue_days=overdue,
-            bucket=_bucket(to_due, overdue), item_status=item_status(commitment.item_id) if commitment.item_id else None,
+            bucket=_bucket(to_due, overdue), item_status=item_status(commitment.item) if commitment.item else None,
             nudged=NUDGED in events, escalated=ESCALATED in events,
         ))
     return sorted(rows, key=lambda r: (BUCKETS.index(r.bucket), -(r.overdue_days or 0), r.days_to_due if r.days_to_due is not None else 10**6, r.commitment.id))
@@ -99,5 +99,5 @@ def format_ageing(rows: list[AgeingRow], today: date) -> str:
             when = f"overdue {r.overdue_days}d" if r.overdue_days else (f"due in {r.days_to_due}d" if r.days_to_due else "due today") if r.due else "no date"
             done = ", ".join(x for x, flag in (("nudged", r.nudged), ("escalated", r.escalated)) if flag)
             lines.append(f"    #{r.commitment.id:<3} {r.owner:<16} {when:<13} open {r.open_days}d  {r.commitment.text[:70]}"
-                         + (f"  [{r.commitment.item_id}: {r.item_status}]" if r.commitment.item_id else "") + (f"  ({done})" if done else ""))
+                         + (f"  [{r.commitment.item}: {r.item_status}]" if r.commitment.item else "") + (f"  ({done})" if done else ""))
     return "\n".join(lines)

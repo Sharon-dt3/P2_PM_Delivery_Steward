@@ -37,7 +37,8 @@ INGESTED, NUDGED, OVERDUE, ESCALATED = "ingested", "nudged", "overdue", "escalat
 class TrackedCommitment(BaseModel):
     id: int
     member_id: str
-    item_id: str | None = None
+    item_id: str | None = None  # a seeded item this database holds (a foreign key)
+    item_key: str | None = None  # the tracker's own key for the item the promise is about, whichever tracker (RSA-91); no foreign key
     text: str
     due_date_iso: str | None = None
     due_date_text: str | None = None
@@ -46,6 +47,11 @@ class TrackedCommitment(BaseModel):
     status: str = OPEN
     closed_at: str | None = None
     source: str = "seed"
+
+    @property
+    def item(self) -> str | None:
+        """The item this promise is about, in the tracker's own words: its key if it has one, else the seeded item it is linked to."""
+        return self.item_key or self.item_id
 
 
 def _row(row: sqlite3.Row) -> TrackedCommitment:
@@ -99,17 +105,18 @@ class CommitmentTracker:
             due_date_text = NO_DATE
         conn = self._connect()
         try:
+            item_key = item_id  # the item as the tracker names it, kept whether or not this database holds it
             if item_id is not None and conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone() is None:
-                item_id = None  # this store links only items it holds (a foreign key): an item of another tracker (RSA-91) stays named in the promise's text
+                item_id = None  # only an item this database holds can be a foreign key; an item of another tracker (RSA-91) is kept in item_key
             if source_message_id is not None:
                 existing = conn.execute("SELECT * FROM commitments WHERE source_message_id = ? AND text = ?",
                                         (source_message_id, text)).fetchone()
                 if existing is not None:
                     return _row(existing), False
             cursor = conn.execute(
-                "INSERT INTO commitments (member_id, item_id, text, due_date_iso, due_date_text, made_at, source_message_id, source) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (member_id, item_id, text, due_date_iso, due_date_text, made_at, source_message_id, source),
+                "INSERT INTO commitments (member_id, item_id, item_key, text, due_date_iso, due_date_text, made_at, source_message_id, source) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (member_id, item_id, item_key, text, due_date_iso, due_date_text, made_at, source_message_id, source),
             )
             conn.commit()
             new_id = cursor.lastrowid

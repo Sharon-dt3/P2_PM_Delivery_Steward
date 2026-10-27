@@ -136,3 +136,32 @@ def test_an_empty_view_says_so(world):
 
 def test_the_buckets_are_the_ones_the_view_can_produce(world):
     assert {r.bucket for r in _rows(world, date(2026, 9, 26))} <= set(BUCKETS)
+
+
+# --- a promise about an item of another tracker ---------------------------------------------------------------------------------
+
+
+def _about(item_key):
+    from pm.commitments.store import TrackedCommitment
+
+    return TrackedCommitment(id=1, member_id="wei.chen", item_key=item_key, text="I'll finish it.", made_at="2026-09-18", due_date_iso="2026-09-24")
+
+
+def test_a_promise_about_a_jira_item_is_not_open_once_that_item_is_done():
+    from pm.commitments.ageing import is_open
+
+    assert is_open(_about("RSA-91"), lambda i: "in_progress") and not is_open(_about("RSA-91"), lambda i: "done")
+
+
+def test_a_promise_about_no_item_is_open_whatever_the_tracker_says():
+    from pm.commitments.ageing import is_open
+
+    assert is_open(_about(None), lambda i: "done")
+
+
+def test_the_escalation_names_the_jira_item_and_its_status():
+    from pm.commitments.messages import escalation_text
+
+    text = escalation_text(_about("RSA-91"), owner_name="Wei Chen", due="2026-09-24", overdue_days=3, threshold_days=2, nudge_day="2026-09-22", item_status="in_progress")
+
+    assert "It is tied to RSA-91, which is in_progress." in text

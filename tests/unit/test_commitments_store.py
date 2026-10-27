@@ -352,7 +352,7 @@ def test_the_ageing_view_works_on_an_old_database_with_no_manual_step(old_databa
 
 
 def test_a_promise_about_a_jira_item_is_ingested_and_keeps_the_item_in_its_text(tracker):
-    """The store links only the items it holds, so a Jira item stays named in the promise and is not a foreign-key error."""
+    """The store links only the items it holds, so a Jira item is kept as its key, not as a foreign key."""
     from pm.item_keys import ItemKeys
 
     (result,) = _ingest(tracker, _record(updates=[("m-1", "I'll have RSA-91 done by 2026-09-24.")]),
@@ -360,6 +360,7 @@ def test_a_promise_about_a_jira_item_is_ingested_and_keeps_the_item_in_its_text(
 
     commitment = tracker.get(result.commitment_id)
     assert result.status == ADDED and "RSA-91" in commitment.text and commitment.item_id is None
+    assert commitment.item_key == "RSA-91" and commitment.item == "RSA-91"
 
 
 def test_a_promise_is_not_tied_to_text_that_only_looks_like_an_item(tracker):
@@ -386,3 +387,33 @@ def test_the_seeded_items_are_still_found(tracker):
     (result,) = _ingest(tracker, _record(updates=[("m-1", "I'll have PM-016 done by 2026-09-24.")]), item_keys=ItemKeys(("PM",)))
 
     assert tracker.get(result.commitment_id).item_id == "PM-016"
+
+
+# --- the item a promise is about, whichever tracker it is in ---------------------------------------------------------------------
+
+
+def test_a_promise_about_a_seeded_item_is_linked_and_keyed(tracker):
+    c, _ = tracker.add(member_id="wei.chen", text="I'll finish it.", made_at="2026-09-18", item_id="PM-016", due_date_iso="2026-09-24")
+
+    assert (c.item_id, c.item_key, c.item) == ("PM-016", "PM-016", "PM-016")
+
+
+def test_a_promise_about_no_item_has_no_item(tracker):
+    c, _ = tracker.add(member_id="wei.chen", text="I'll finish it.", made_at="2026-09-18", due_date_iso="2026-09-24")
+
+    assert (c.item_id, c.item_key, c.item) == (None, None, None)
+
+
+def test_a_seeded_commitment_made_before_the_item_key_existed_still_reads_its_item(tracker):
+    old = tracker.get(3)
+
+    assert old.item_key is None and old.item == old.item_id and old.item is not None
+
+
+def test_opening_the_store_on_an_old_database_adds_the_item_key_and_keeps_the_rows(old_database):
+    tracker = CommitmentTracker(old_database)
+
+    columns = [r[1] for r in sqlite3.connect(old_database).execute("PRAGMA table_info(commitments)")]
+
+    assert "item_key" in columns and len(tracker.list()) == 8 and all(c.item_key is None for c in tracker.list())
+    assert "0007_commitment_item_key.sql" in [r[0] for r in sqlite3.connect(old_database).execute("SELECT filename FROM schema_migrations")]
