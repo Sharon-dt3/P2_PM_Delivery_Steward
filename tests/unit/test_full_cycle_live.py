@@ -44,7 +44,7 @@ from pm.standard_interface import apply_mode
 
 THURSDAY_MORNING = datetime(2026, 10, 8, 2, 30, tzinfo=timezone.utc)  # 08:00 in Colombo
 THURSDAY_EVENING = datetime(2026, 10, 8, 12, 30, tzinfo=timezone.utc)
-SEEDED_EVENING = datetime(2026, 9, 16, 11, 30, tzinfo=timezone.utc)  # the seed has PM-016 finished that morning
+SEEDED_EVENING = datetime(2026, 9, 16, 12, 30, tzinfo=timezone.utc)  # 18:00 in Colombo, after the tracker delta at 17:50; the seed has PM-016 finished that morning
 SEEDED_SPRINT = datetime(2026, 9, 18, 12, 0, tzinfo=timezone.utc)  # PM-014 and PM-015 are blocked with no risk-log entry
 
 
@@ -196,7 +196,7 @@ def test_the_tracker_delta_on_a_quiet_day_posts_nothing_and_says_so(flow, seeded
     scheduler, entries = channel_scheduler(seeded_db_path, channels)
     tracker_delta.add_tracker_delta_jobs(scheduler, entries, ScriptedSummaryGateway(), db_path=seeded_db_path)
 
-    detail = run_one(only(scheduler, "tracker_delta"), datetime(2026, 9, 22, 11, 30, tzinfo=timezone.utc))
+    detail = run_one(only(scheduler, "tracker_delta"), datetime(2026, 9, 22, 12, 30, tzinfo=timezone.utc))
 
     assert "skipped_quiet" in detail and flow.posts == []
 
@@ -227,24 +227,64 @@ def test_the_weekly_report_is_drafted_for_a_person_and_never_posted(flow, seeded
 # --- the whole script, live ----------------------------------------------------------------------------------------------------------------
 
 
-def test_the_script_runs_every_job_once_in_live_mode_and_every_post_goes_to_the_stand_in_flow(
-    flow, runner, seeded_db_path, channels, outcomes, p1, monkeypatch, capsys  # noqa: F811
-):
-    outcomes("2026-10-07", blockers=[evidence("m1", "A real blocker.")])
-    outcomes("2026-10-08", decisions=[evidence("m2", "We agreed to keep the poll at five minutes.")])
+def _live_cycle(runner, flow_db, channels, monkeypatch, at: str) -> int:
     monkeypatch.setattr(runner, "add_channel_brief_jobs", partial(add_channel_brief_jobs, config_dir=channels))
     monkeypatch.setenv("PM_AUTO_APPROVE", "1")
-
-    code = runner.main([
-        "--db", str(seeded_db_path), "--once", "--job", "all", "--at", "2026-10-08T17:45", "--gateway", "scripted", "--mode", "live",
+    return runner.main([
+        "--db", str(flow_db), "--once", "--job", "all", "--at", at, "--gateway", "scripted", "--mode", "live",
         "--channel-briefs", NAME, "--tracker-delta", "--risk-gaps", "--risk-gaps-gateway", "scripted",
         "--weekly-report", "--weekly-gateway", "scripted",
     ])
 
+
+def _job_lines(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line.startswith(("ok ", "FAILED", "waiting"))]
+
+
+def test_the_script_runs_every_job_once_in_live_mode_when_all_are_due_and_every_post_goes_to_the_stand_in_flow(
+    flow, runner, seeded_db_path, channels, outcomes, p1, monkeypatch, capsys  # noqa: F811
+):
+    outcomes("2026-10-08", blockers=[evidence("m1", "A real blocker.")])
+    outcomes("2026-10-09", decisions=[evidence("m2", "We agreed to keep the poll at five minutes.")])
+
+    code = _live_cycle(runner, seeded_db_path, channels, monkeypatch, "2026-10-09T18:30")  # Friday evening: everything is due
+
     out = capsys.readouterr().out
     assert code == 0, out
-    lines = [line for line in out.splitlines() if line.startswith(("ok ", "FAILED"))]
+    lines = _job_lines(out)
     assert len(lines) == 5 and all(line.startswith("ok ") for line in lines), out  # two channel briefs, tracker delta, risk gaps, weekly report
-    assert "Full cycle: 5 of 5 jobs ran." in out
-    assert flow.posts, "live mode posted nothing through the publisher"
+    assert "Full cycle: 5 ran, 0 not due yet." in out
+    assert any("A real blocker." in text for text in flow.to(CHANNEL))
+    assert any("keep the poll at five minutes" in text for text in flow.to(CHANNEL))
     assert {post["target"] for post in flow.posts} == {CHANNEL}
+
+
+def test_a_live_cycle_in_the_morning_posts_the_morning_brief_and_makes_no_half_day_report(
+    flow, runner, seeded_db_path, channels, outcomes, p1, monkeypatch, capsys  # noqa: F811
+):
+    outcomes("2026-10-07", blockers=[evidence("m1", "A real blocker.")])
+    outcomes("2026-10-08", decisions=[evidence("m2", "We agreed to keep the poll at five minutes.")])
+
+    code = _live_cycle(runner, seeded_db_path, channels, monkeypatch, "2026-10-08T10:00")  # Thursday morning
+
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert [line.split()[0] for line in _job_lines(out)] == ["ok", "waiting", "waiting", "ok", "waiting"]
+    assert any("A real blocker." in text for text in flow.to(CHANNEL))
+    assert not any("keep the poll at five minutes" in text for text in flow.to(CHANNEL))  # today's record is for the evening
+    assert "2 ran, 3 not due yet." in out
+
+
+def test_a_second_cycle_changes_nothing_because_each_days_report_is_made_once(
+    flow, runner, seeded_db_path, channels, outcomes, p1, monkeypatch, capsys  # noqa: F811
+):
+    outcomes("2026-10-08", blockers=[evidence("m1", "A real blocker.")])
+    outcomes("2026-10-09", decisions=[evidence("m2", "We agreed to keep the poll at five minutes.")])
+    _live_cycle(runner, seeded_db_path, channels, monkeypatch, "2026-10-09T18:30")
+    first = len(flow.posts)
+    capsys.readouterr()
+
+    code = _live_cycle(runner, seeded_db_path, channels, monkeypatch, "2026-10-09T18:30")
+
+    assert code == 0 and first > 0
+    assert len(flow.posts) == first

@@ -7,8 +7,8 @@
   --once [--at TIME]  run the morning job once now, or as if it were TIME (read
                       in the project's own timezone, e.g. 2026-09-16T08:00) --
                       the clock override. Leaves a pending proposal to approve
-  --once --job all    a full cycle: every job the schedule would run (given the same flags), once, none limited,
-                      then exit. Where the output goes is decided by --mode (log-only, or live to Teams)
+  --once --job all    a full cycle: every job the schedule would have run by now (given the same flags), once, then exit.
+                      A job whose time has not come today waits, so no half-day report is made. Where the output goes is decided by --mode (log-only, or live to Teams)
   --print-schedule    show what would run and when, and start nothing
   --mode log-only|live  the one switch DEB uses: log-only sends nothing to Teams
 
@@ -183,7 +183,7 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     mode.add_argument("--print-schedule", action="store_true", help="show the schedule and exit")
     parser.add_argument("--at", help="with --once: act as if it were this time, in the project's timezone")
     parser.add_argument("--job", choices=["morning", "end-of-day", "weekly", "all"], default="morning",
-                        help="with --once: which job to run, or all = a full cycle: every job the schedule above would run, once, none limited")
+                        help="with --once: which job to run, or all = a full cycle: every job the schedule above would have run by now, once; a job not yet due today waits")
     parser.add_argument("--channel-briefs", default=os.environ.get("PM_CHANNEL_BRIEFS", ""), metavar="NAMES",
                         help="comma-separated real channels (P1 display names or ids) to make morning and evening briefs for, from P1's real "
                              "records (default: PM_CHANNEL_BRIEFS). Given, the seeded sample project is NOT scheduled unless --with-sample-project")
@@ -278,7 +278,9 @@ def _print_cycle(outcomes) -> int:
     for outcome in outcomes:
         print(outcome.line())
     failed = sum(not outcome.ok for outcome in outcomes)
-    print(f"Full cycle: {len(outcomes) - failed} of {len(outcomes)} jobs ran." + (f" {failed} failed (see above)." if failed else ""))
+    waiting = sum(outcome.ok and not outcome.due for outcome in outcomes)
+    ran = len(outcomes) - failed - waiting
+    print(f"Full cycle: {ran} ran, {waiting} not due yet." + (f" {failed} failed (see above)." if failed else ""))
     return 1 if failed else 0
 
 
