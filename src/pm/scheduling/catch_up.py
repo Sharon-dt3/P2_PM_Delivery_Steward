@@ -108,6 +108,14 @@ def enable(scheduler, db_path: str | Path, *, now: datetime | None = None, windo
     return CatchUpReport(enabled=True, armed_at=ledger.armed_at, just_armed=not existed, items=items)
 
 
+def ledger_for(db_path: str | Path, *, now: datetime | None = None) -> RunLedger | None:
+    """The ledger a restart's catch-up reads, for a run made some other way (a full cycle) to be written into, so that restart does not make it up
+    again. None when catch-up is off (PM_CATCH_UP_HOURS=0), as `enable` does nothing then. Opening it creates it, as `enable` does."""
+    if lookback() is None:
+        return None
+    return RunLedger(db_path, now=now or datetime.now(timezone.utc))
+
+
 def _has_ledger(db_path: str | Path) -> bool:
     import sqlite3
 

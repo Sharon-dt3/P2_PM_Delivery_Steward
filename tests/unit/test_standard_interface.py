@@ -157,3 +157,112 @@ def test_a_beat_that_cannot_be_written_does_not_stop_the_scheduler(tmp_path, cap
 
     assert "heartbeat_not_written" in caplog.text
     assert blocker.read_text(encoding="utf-8").startswith("a file")
+
+
+# ---- live mode needs somewhere to post to
+
+
+def _live(runner, db_path, *extra):
+    return runner.main(["--db", str(db_path), "--gateway", "scripted", "--mode", "live", *extra], block=False)
+
+
+@pytest.mark.parametrize("address", [None, "", "   "])
+def test_live_mode_without_a_flow_address_refuses_to_start_and_says_why(runner, seeded_db_path, monkeypatch, capsys, tmp_path, address):
+    if address is None:
+        monkeypatch.delenv("POWER_AUTOMATE_FLOW_URL", raising=False)
+    else:
+        monkeypatch.setenv("POWER_AUTOMATE_FLOW_URL", address)
+
+    code = _live(runner, seeded_db_path)
+
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "POWER_AUTOMATE_FLOW_URL" in out and "nothing was started" in out
+    assert os.environ["TEAMS_PUBLISHER_MODE"] == "mock"  # the refusal came before the mode was applied
+    assert not (tmp_path / "beat" / "scheduler.beat").exists()
+
+
+def test_live_mode_without_a_flow_address_also_refuses_a_single_run(runner, seeded_db_path, monkeypatch, capsys):
+    monkeypatch.delenv("POWER_AUTOMATE_FLOW_URL", raising=False)
+
+    code = _live(runner, seeded_db_path, "--once", "--at", "2026-09-16T08:00")
+
+    assert code == 2 and "POWER_AUTOMATE_FLOW_URL" in capsys.readouterr().out
+
+
+def test_looking_at_the_schedule_in_live_mode_needs_no_flow_address(runner, seeded_db_path, monkeypatch, capsys):
+    monkeypatch.delenv("POWER_AUTOMATE_FLOW_URL", raising=False)
+
+    code = _live(runner, seeded_db_path, "--print-schedule")
+
+    assert code == 0 and "morning_brief" in capsys.readouterr().out
+
+
+def test_log_only_mode_needs_no_flow_address(runner, seeded_db_path, monkeypatch):
+    monkeypatch.delenv("POWER_AUTOMATE_FLOW_URL", raising=False)
+
+    assert runner.main(["--db", str(seeded_db_path), "--gateway", "scripted", "--mode", "log-only"], block=False) == 0
+
+
+# ---- the heartbeat means the scheduler is working, not only that the program is running
+
+
+class _Thread:
+    def __init__(self, alive: bool) -> None:
+        self._alive = alive
+
+    def is_alive(self) -> bool:
+        return self._alive
+
+
+class _Scheduler:
+    def __init__(self, running: bool, thread=None) -> None:
+        self.running = running
+        if thread is not None:
+            self._thread = thread
+
+
+def test_a_scheduler_is_working_only_while_it_is_running_with_a_live_thread():
+    assert interface.scheduler_is_working(_Scheduler(True, _Thread(True)))
+    assert not interface.scheduler_is_working(_Scheduler(False, _Thread(True)))
+    assert not interface.scheduler_is_working(_Scheduler(True, _Thread(False)))
+
+
+def test_a_scheduler_without_a_thread_to_look_at_counts_as_working_while_it_runs():
+    assert interface.scheduler_is_working(_Scheduler(True))
+    assert not interface.scheduler_is_working(_Scheduler(False))
+
+
+def test_a_real_scheduler_is_working_after_start_and_not_after_shutdown():
+    from apscheduler.schedulers.background import BackgroundScheduler
+
+    scheduler = BackgroundScheduler()
+    assert not interface.scheduler_is_working(scheduler)
+    scheduler.start()
+    try:
+        assert interface.scheduler_is_working(scheduler)
+    finally:
+        scheduler.shutdown(wait=True)
+    assert not interface.scheduler_is_working(scheduler)
+
+
+def test_the_heartbeat_stops_when_the_scheduler_stops_working(runner, seeded_db_path, monkeypatch, tmp_path):
+    beat = tmp_path / "beat" / "scheduler.beat"
+    state = {"sleeps": 0, "working": True}
+    after_stopping: list[bool] = []
+
+    def pause(_seconds: float) -> None:
+        state["sleeps"] += 1
+        if state["sleeps"] == 1:
+            beat.unlink()
+            state["working"] = False  # the scheduler has died inside a program that is still alive
+            return
+        after_stopping.append(beat.exists())
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner._time, "sleep", pause)
+    monkeypatch.setattr(runner, "scheduler_is_working", lambda _scheduler: state["working"])
+
+    runner.main(["--db", str(seeded_db_path), "--gateway", "scripted"])
+
+    assert after_stopping == [False]

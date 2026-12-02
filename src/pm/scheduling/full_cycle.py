@@ -10,13 +10,19 @@ the output goes (the log, or Teams), as it does on a schedule.
 from __future__ import annotations
 
 import inspect
+import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 from apscheduler.job import Job
 from apscheduler.schedulers.base import BaseScheduler
+from apscheduler.triggers.cron import CronTrigger
+from spine.scheduling.catchup import RunLedger, latest_fire
 
 from pm.approval.proposals import AUTO_SEND_FAILED, FAILED
+from pm.scheduling.catch_up import succeeded
+
+logger = logging.getLogger(__name__)
 
 _FAILED_STATUSES = frozenset({FAILED, AUTO_SEND_FAILED})
 
@@ -37,9 +43,12 @@ class JobOutcome:
         return f"FAILED  {self.job_id}: {self.detail}"
 
 
-def run_full_cycle(scheduler: BaseScheduler, moment: datetime) -> list[JobOutcome]:
-    """Run each job that is due once, in the order the scheduler lists them. One job failing never stops the rest."""
-    return [_run(job, moment) for job in scheduler.get_jobs()]
+def run_full_cycle(scheduler: BaseScheduler, moment: datetime, *, ledger: RunLedger | None = None) -> list[JobOutcome]:
+    """Run each job that is due once, in the order the scheduler lists them. One job failing never stops the rest.
+
+    With a `ledger`, each run that did its work is recorded as the scheduler would record it, so that the next start's
+    catch-up does not make it up again."""
+    return [_run(job, moment, ledger) for job in scheduler.get_jobs()]
 
 
 def _waiting_until(job: Job, moment: datetime) -> str | None:
@@ -56,7 +65,7 @@ def _waiting_until(job: Job, moment: datetime) -> str | None:
     return f"not due yet, next at {due_at:%a %H:%M} {zone}"
 
 
-def _run(job: Job, moment: datetime) -> JobOutcome:
+def _run(job: Job, moment: datetime, ledger: RunLedger | None) -> JobOutcome:
     waiting = _waiting_until(job, moment)
     if waiting is not None:
         return JobOutcome(job.id, True, waiting, due=False)
@@ -67,7 +76,26 @@ def _run(job: Job, moment: datetime) -> JobOutcome:
         result = job.func(*job.args, **kwargs)
     except Exception as error:  # noqa: BLE001 - report it and carry on with the other jobs
         return JobOutcome(job.id, False, f"{type(error).__name__}: {error}")
-    return _judge(job.id, result)
+    outcome = _judge(job.id, result)
+    if outcome.ok and ledger is not None:
+        _record(ledger, job, result, moment)
+    return outcome
+
+
+def _record(ledger: RunLedger, job: Job, result: object, moment: datetime) -> None:
+    """What the scheduler's listener does when a job finishes: write down the fire time it stood for, if the job says it did its work.
+    A fire time still ahead of the real clock (a cycle run `--at` a later time) is never written, or the real run would be skipped.
+    A ledger that cannot be written is logged and the cycle goes on, as the listener does."""
+    if not isinstance(job.trigger, CronTrigger) or not succeeded(job.id, result):
+        return
+    midnight = moment.astimezone(job.trigger.timezone).replace(hour=0, minute=0, second=0, microsecond=0)
+    fire = latest_fire(job.trigger, moment, midnight)
+    if fire is None or fire > datetime.now(timezone.utc):
+        return
+    try:
+        ledger.record(job.id, fire)
+    except Exception as error:  # noqa: BLE001
+        logger.error("catch_up_record_failed job=%s error=%s: %s", job.id, type(error).__name__, error)
 
 
 def _judge(job_id: str, result: object) -> JobOutcome:

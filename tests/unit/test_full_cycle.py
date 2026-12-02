@@ -265,3 +265,146 @@ def test_the_exit_code_is_0_when_every_job_ran(runner, capsys):
 def test_jobs_that_wait_are_counted_apart_from_jobs_that_ran(runner, capsys):
     assert runner._print_cycle([JobOutcome("pm:a", True), JobOutcome("pm:b", True, "later", due=False)]) == 0
     assert "Full cycle: 1 ran, 1 not due yet." in capsys.readouterr().out
+
+
+# ---- a cycle writes down what it ran, so the next start's catch-up does not make it up again
+
+UTC = timezone.utc
+EIGHT = datetime(2026, 9, 16, 8, 0, tzinfo=UTC)  # the stand-in jobs' fire time that day
+
+
+def _ledger(tmp_path, *, armed=datetime(2026, 9, 10, tzinfo=UTC)):
+    from spine.scheduling.catchup import RunLedger
+
+    return RunLedger(tmp_path / "ledger.db", now=armed)
+
+
+def _timed(moment=None):  # takes a moment, as catch-up requires of a job it makes up
+    return "done"
+
+
+def test_a_job_that_ran_is_recorded_at_the_time_the_schedule_fires_it(tmp_path):
+    ledger = _ledger(tmp_path)
+
+    run_full_cycle(_scheduler_with(("pm:x", _timed, {})), MOMENT, ledger=ledger)
+
+    assert ledger.done("pm:x", EIGHT)  # 08:00, not the 09:00 the cycle ran at
+
+
+def test_a_job_that_waits_failed_or_did_nothing_is_not_recorded(tmp_path):
+    ledger = _ledger(tmp_path)
+
+    def broken(moment=None):
+        raise RuntimeError("down")
+
+    def nothing(moment=None):
+        return None
+
+    scheduler = _scheduler_with(("pm:broken", broken, {}), ("pm:nothing", nothing, {}))
+    scheduler.add_job(_timed, "cron", hour=20, timezone="UTC", id="pm:later", kwargs={})
+    run_full_cycle(scheduler, MOMENT, ledger=ledger)
+
+    assert [ledger.runs(job) for job in ("pm:broken", "pm:nothing", "pm:later")] == [[], [], []]
+
+
+def test_a_job_that_says_it_had_nothing_to_work_from_is_not_recorded_so_it_is_tried_again(tmp_path):
+    ledger = _ledger(tmp_path)
+
+    def not_ready(moment=None):
+        return SimpleNamespace(status="no_record_yet", delivery_status="")
+
+    run_full_cycle(_scheduler_with(("pm:morning_brief:x", not_ready, {})), MOMENT, ledger=ledger)
+
+    assert ledger.runs("pm:morning_brief:x") == []
+
+
+def test_a_fire_time_still_ahead_of_the_real_clock_is_never_recorded(tmp_path):
+    ledger = _ledger(tmp_path)
+    future = datetime(2099, 1, 5, 9, 0, tzinfo=UTC)  # a cycle run with --at far ahead
+
+    run_full_cycle(_scheduler_with(("pm:x", _timed, {})), future, ledger=ledger)
+
+    assert ledger.runs("pm:x") == []
+
+
+def test_a_cycle_without_a_ledger_still_runs_and_writes_nothing():
+    (outcome,) = run_full_cycle(_scheduler_with(("pm:x", _timed, {})), MOMENT)
+
+    assert outcome.ok and outcome.due
+
+
+def test_a_ledger_that_cannot_be_written_does_not_fail_the_cycle(tmp_path, caplog):
+    class Broken:
+        def record(self, *args, **kwargs):
+            raise OSError("disk full")
+
+    (outcome,) = run_full_cycle(_scheduler_with(("pm:x", _timed, {})), MOMENT, ledger=Broken())
+
+    assert outcome.ok and "catch_up_record_failed" in caplog.text
+
+
+def test_after_a_cycle_the_next_starts_catch_up_has_nothing_to_make_up_for_what_it_ran(tmp_path):
+    from spine.scheduling.catchup import CatchUp
+
+    ledger = _ledger(tmp_path)
+    scheduler = _scheduler_with(("pm:x", _timed, {}))
+    before = CatchUp(scheduler, ledger).plan(MOMENT)
+
+    run_full_cycle(scheduler, MOMENT, ledger=ledger)
+    after = CatchUp(scheduler, ledger).plan(MOMENT)
+
+    assert [item.job_id for item in before] == ["pm:x"]  # without the record it would be made up again
+    assert after == []
+
+
+def test_catch_up_is_off_when_the_hours_are_zero_and_then_there_is_no_ledger(tmp_path, monkeypatch):
+    from pm.scheduling import catch_up
+
+    monkeypatch.setenv("PM_CATCH_UP_HOURS", "0")
+
+    assert catch_up.ledger_for(tmp_path / "x.db") is None
+    assert not (tmp_path / "x.db").exists()
+
+
+def test_the_ledger_for_a_start_is_the_one_catch_up_reads(tmp_path, monkeypatch):
+    from pm.scheduling import catch_up
+
+    monkeypatch.delenv("PM_CATCH_UP_HOURS", raising=False)
+
+    ledger = catch_up.ledger_for(tmp_path / "x.db", now=EIGHT)
+
+    assert ledger.armed_at == EIGHT
+
+
+def test_the_script_records_what_it_ran_for_the_next_start(runner, seeded_db_path, monkeypatch, capsys):
+    from spine.scheduling.catchup import RunLedger
+
+    monkeypatch.delenv("PM_CATCH_UP_HOURS", raising=False)
+
+    _cycle(runner, seeded_db_path)
+
+    ran = [line.split()[1] for line in capsys.readouterr().out.splitlines() if line.startswith("ok ")]
+    ledger = RunLedger(seeded_db_path)
+    assert len(ran) == 2 and all(len(ledger.runs(job)) == 1 for job in ran)  # one record for each job it ran
+
+
+def test_the_script_writes_no_ledger_when_catch_up_is_off(runner, seeded_db_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.delenv("PM_CATCH_UP_HOURS", raising=False)
+    _cycle(runner, seeded_db_path, "--no-catch-up")
+
+    conn = sqlite3.connect(seeded_db_path)
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    finally:
+        conn.close()
+    assert "scheduler_runs" not in tables
+
+
+def test_the_script_refuses_an_unreadable_catch_up_setting_as_a_start_does(runner, seeded_db_path, monkeypatch, capsys):
+    monkeypatch.setenv("PM_CATCH_UP_HOURS", "lots")
+
+    code = _cycle(runner, seeded_db_path)
+
+    assert code == 2 and "PM_CATCH_UP_HOURS" in capsys.readouterr().out

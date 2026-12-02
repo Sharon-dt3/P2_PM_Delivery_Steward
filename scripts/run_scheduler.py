@@ -61,7 +61,14 @@ from pm.scheduling.config import (
 )
 from pm.scheduling.full_cycle import run_full_cycle
 from pm.scheduling.scheduler import build_scheduler
-from pm.standard_interface import HEARTBEAT_SECONDS, MODES, Heartbeat, apply_mode
+from pm.standard_interface import (
+    HEARTBEAT_SECONDS,
+    MODES,
+    Heartbeat,
+    apply_mode,
+    live_mode_problem,
+    scheduler_is_working,
+)
 from pm.storage.db import DEFAULT_DB_PATH
 
 
@@ -205,9 +212,13 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
                         help="do not make up the jobs that were due while the scheduler was stopped (default: make up each job's latest missed run, up to "
                              "PM_CATCH_UP_HOURS back, default 72; one that is more than 6 hours late waits for a person's approval)")
     parser.add_argument("--mode", choices=sorted(MODES),
-                        help="log-only (nothing reaches Teams) or live; sets TEAMS_PUBLISHER_MODE for this run and wins over .env "
+                        help="log-only (nothing reaches Teams) or live (needs POWER_AUTOMATE_FLOW_URL, or it refuses to start); sets TEAMS_PUBLISHER_MODE for this run and wins over .env "
                              "(default: whatever TEAMS_PUBLISHER_MODE says)")
     args = parser.parse_args(argv)
+    problem = None if args.print_schedule else live_mode_problem(args.mode)
+    if problem:
+        print(problem)
+        return 2
     apply_mode(args.mode)
     channels = [c.strip() for c in args.channel_briefs.split(",") if c.strip()]
 
@@ -243,7 +254,12 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
         return 0
 
     if args.once:
-        return _print_cycle(run_full_cycle(scheduler, moment))
+        try:
+            ledger = None if args.no_catch_up else catch_up_on_startup.ledger_for(args.db)  # a run made now is not made up again at the next start
+        except ValueError as error:
+            print(error)
+            return 2
+        return _print_cycle(run_full_cycle(scheduler, moment, ledger=ledger))
 
     catch_up = None if args.no_catch_up else catch_up_on_startup.enable(scheduler, args.db)  # records every run that finishes; queues the ones that were missed
     heartbeat = Heartbeat.default()
@@ -265,7 +281,8 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     try:
         while True:
             _time.sleep(HEARTBEAT_SECONDS)
-            heartbeat.beat()
+            if scheduler_is_working(scheduler):
+                heartbeat.beat()
     except KeyboardInterrupt:
         print("Stopping.")
     finally:

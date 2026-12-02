@@ -54,7 +54,8 @@ def test_the_live_risk_log_is_a_valid_human_readable_file_whatever_its_current_e
 
     live = read_risks(live_path)  # strictly validated; never pinned to particular values
 
-    assert live_path.read_text().splitlines()[0] == ",".join(csv_store.COLUMNS)
+    header = live_path.read_text().splitlines()[0].split(",")
+    assert header in (csv_store.COLUMNS, csv_store.COLUMNS + csv_store.OPTIONAL_COLUMNS)  # the owner column is there only when an entry has one
     assert live and [r.id for r in live] == sorted(r.id for r in live)
 
 

@@ -2,7 +2,7 @@
 
 Neither changes what P2 does. `--mode` names the setting P2 already has (TEAMS_PUBLISHER_MODE) in the
 words DEB uses for every agent, and the heartbeat is a small file P2 touches while the scheduler is
-running, so a console can tell a running agent from a stopped one.
+working, so a console can tell a working agent from a stopped one.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ HEARTBEAT_VARIABLE = "PM_HEARTBEAT_PATH"
 HEARTBEAT_SECONDS = 30
 """How often the running scheduler touches the heartbeat. DEB allows several times this much silence."""
 
+FLOW_VARIABLE = "POWER_AUTOMATE_FLOW_URL"
+
 _DEFAULT_HEARTBEAT = Path(__file__).resolve().parents[2] / "data" / "heartbeat" / "scheduler.beat"
 
 
@@ -30,6 +32,23 @@ def apply_mode(mode: str | None) -> None:
     """Select the publisher for this process. With no mode, the environment is left as it is."""
     if mode is not None:
         os.environ[PUBLISHER_VARIABLE] = MODES[mode]
+
+
+def live_mode_problem(mode: str | None) -> str | None:
+    """Why `--mode live` cannot work here, or None. Live posts through the Power Automate flow, so without its
+    address nothing would reach Teams and every proposal would wait unseen: better to refuse to start."""
+    if mode == "live" and not os.environ.get(FLOW_VARIABLE, "").strip():
+        return f"--mode live needs {FLOW_VARIABLE} (set it in .env), so nothing was started."
+    return None
+
+
+def scheduler_is_working(scheduler: object) -> bool:
+    """True while the scheduler is running and, where it can be seen, its thread is alive. The heartbeat is
+    written only then: it vouches for the scheduler, not just for a program that is still waiting."""
+    if not getattr(scheduler, "running", False):
+        return False
+    thread = getattr(scheduler, "_thread", None)
+    return thread is None or thread.is_alive()
 
 
 class Heartbeat:
