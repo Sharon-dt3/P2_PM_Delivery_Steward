@@ -7,10 +7,13 @@ running, so a console can tell a running agent from a stopped one.
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 PUBLISHER_VARIABLE = "TEAMS_PUBLISHER_MODE"
 MODES: dict[str, str] = {"log-only": "mock", "live": "power_automate"}
@@ -40,14 +43,22 @@ class Heartbeat:
         return cls(Path(os.environ.get(HEARTBEAT_VARIABLE) or _DEFAULT_HEARTBEAT))
 
     def beat(self) -> None:
-        """Write the current time, replacing the last beat in one step so a reader never sees half."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(timezone.utc).isoformat()
-        with tempfile.NamedTemporaryFile(
-            "w", dir=self.path.parent, delete=False, encoding="utf-8"
-        ) as handle:
-            handle.write(stamp + "\n")
-        Path(handle.name).replace(self.path)
+        """Write the current time, replacing the last beat in one step so a reader never sees half.
+        A beat that cannot be written is logged and skipped: the heartbeat watches the scheduler, so it
+        must never be able to stop it. The console then reports the scheduler unhealthy, which is true."""
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now(timezone.utc).isoformat()
+            with tempfile.NamedTemporaryFile(
+                "w", dir=self.path.parent, delete=False, encoding="utf-8"
+            ) as handle:
+                handle.write(stamp + "\n")
+            Path(handle.name).replace(self.path)
+        except OSError as error:
+            logger.warning("heartbeat_not_written path=%s error=%s: %s", self.path, type(error).__name__, error)
 
     def remove(self) -> None:
-        self.path.unlink(missing_ok=True)
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError as error:
+            logger.warning("heartbeat_not_removed path=%s error=%s: %s", self.path, type(error).__name__, error)
