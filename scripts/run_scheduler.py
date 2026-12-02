@@ -57,6 +57,7 @@ from pm.scheduling.config import (
     default_project_schedule_config,
 )
 from pm.scheduling.scheduler import build_scheduler
+from pm.standard_interface import HEARTBEAT_SECONDS, MODES, Heartbeat, apply_mode
 from pm.storage.db import DEFAULT_DB_PATH
 
 
@@ -170,7 +171,11 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     parser.add_argument("--no-catch-up", action="store_true",
                         help="do not make up the jobs that were due while the scheduler was stopped (default: make up each job's latest missed run, up to "
                              "PM_CATCH_UP_HOURS back, default 72; one that is more than 6 hours late waits for a person's approval)")
+    parser.add_argument("--mode", choices=sorted(MODES),
+                        help="log-only (nothing reaches Teams) or live; sets TEAMS_PUBLISHER_MODE for this run and wins over .env "
+                             "(default: whatever TEAMS_PUBLISHER_MODE says)")
     args = parser.parse_args(argv)
+    apply_mode(args.mode)
     channels = [c.strip() for c in args.channel_briefs.split(",") if c.strip()]
 
     config = default_project_schedule_config()
@@ -227,7 +232,9 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
         return 0
 
     catch_up = None if args.no_catch_up else catch_up_on_startup.enable(scheduler, args.db)  # records every run that finishes; queues the ones that were missed
+    heartbeat = Heartbeat.default()
     scheduler.start()
+    heartbeat.beat()
     print("Scheduler running. Ctrl-C to stop.")
     _print_catch_up(catch_up)
     if sample:
@@ -239,14 +246,17 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
         _print_weekly(scheduler, weekly_schedule)
     if not block:
         scheduler.shutdown(wait=False)
+        heartbeat.remove()
         return 0
     try:
         while True:
-            _time.sleep(3600)
+            _time.sleep(HEARTBEAT_SECONDS)
+            heartbeat.beat()
     except KeyboardInterrupt:
         print("Stopping.")
     finally:
         scheduler.shutdown(wait=False)
+        heartbeat.remove()
     return 0
 
 

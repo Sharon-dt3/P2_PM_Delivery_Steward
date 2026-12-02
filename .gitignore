@@ -13,3 +13,6 @@ data/*.jsonl
 
 # The risk log sync remembers the last state both sides agreed on (local state, not repo content)
 data/risk_log_baseline.json
+
+# The scheduler heartbeat DEB reads: exists only while the scheduler runs
+data/heartbeat/

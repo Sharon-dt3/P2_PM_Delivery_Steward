@@ -1,0 +1,53 @@
+"""What DEB, the delivery console, expects of every agent: a mode switch and a heartbeat.
+
+Neither changes what P2 does. `--mode` names the setting P2 already has (TEAMS_PUBLISHER_MODE) in the
+words DEB uses for every agent, and the heartbeat is a small file P2 touches while the scheduler is
+running, so a console can tell a running agent from a stopped one.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+PUBLISHER_VARIABLE = "TEAMS_PUBLISHER_MODE"
+MODES: dict[str, str] = {"log-only": "mock", "live": "power_automate"}
+"""DEB's two modes, and the publisher each one selects. Nothing reaches Teams unless it is `live`."""
+
+HEARTBEAT_VARIABLE = "PM_HEARTBEAT_PATH"
+HEARTBEAT_SECONDS = 30
+"""How often the running scheduler touches the heartbeat. DEB allows several times this much silence."""
+
+_DEFAULT_HEARTBEAT = Path(__file__).resolve().parents[2] / "data" / "heartbeat" / "scheduler.beat"
+
+
+def apply_mode(mode: str | None) -> None:
+    """Select the publisher for this process. With no mode, the environment is left as it is."""
+    if mode is not None:
+        os.environ[PUBLISHER_VARIABLE] = MODES[mode]
+
+
+class Heartbeat:
+    """A file holding the time of the last beat. Its absence means the agent is not running."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    @classmethod
+    def default(cls) -> Heartbeat:
+        return cls(Path(os.environ.get(HEARTBEAT_VARIABLE) or _DEFAULT_HEARTBEAT))
+
+    def beat(self) -> None:
+        """Write the current time, replacing the last beat in one step so a reader never sees half."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).isoformat()
+        with tempfile.NamedTemporaryFile(
+            "w", dir=self.path.parent, delete=False, encoding="utf-8"
+        ) as handle:
+            handle.write(stamp + "\n")
+        Path(handle.name).replace(self.path)
+
+    def remove(self) -> None:
+        self.path.unlink(missing_ok=True)
