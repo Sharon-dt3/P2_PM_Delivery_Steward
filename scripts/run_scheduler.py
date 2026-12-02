@@ -7,7 +7,10 @@
   --once [--at TIME]  run the morning job once now, or as if it were TIME (read
                       in the project's own timezone, e.g. 2026-09-16T08:00) --
                       the clock override. Leaves a pending proposal to approve
+  --once --job all    a full cycle: every job the schedule would run (given the same flags), once, none limited,
+                      then exit. Where the output goes is decided by --mode (log-only, or live to Teams)
   --print-schedule    show what would run and when, and start nothing
+  --mode log-only|live  the one switch DEB uses: log-only sends nothing to Teams
 
 The job only PROPOSES the brief. What happens next is the approval gate: you
 approve it (scripts/approve.py), or, if PM_AUTO_APPROVE=1, the system does when
@@ -56,6 +59,7 @@ from pm.scheduling.config import (
     ProjectScheduleConfig,
     default_project_schedule_config,
 )
+from pm.scheduling.full_cycle import run_full_cycle
 from pm.scheduling.scheduler import build_scheduler
 from pm.standard_interface import HEARTBEAT_SECONDS, MODES, Heartbeat, apply_mode
 from pm.storage.db import DEFAULT_DB_PATH
@@ -142,6 +146,34 @@ def _print_channel_briefs(scheduler, entries) -> None:
             print(f"  {line}")
 
 
+def _run_one_job(args, config: ProjectScheduleConfig, moment: datetime) -> int:
+    """`--once`: run the one chosen job now and exit."""
+    if args.job == "weekly":
+        report = weekly.run_weekly_report_scheduled(db_path=args.db, timezone_name=weekly.weekly_schedule().timezone, gateway=_weekly_gateway(args.weekly_gateway),
+                                                    moment=moment)
+        print("weekly report: " + ("not made (see the log)" if report is None else
+              f"{'proposed' if report.created else 'already proposed'} {report.proposal_id}" if report.proposal_id else f"not offered: {len(report.problems)} problem(s)"))
+        return 0 if report is not None else 1
+    if args.job == "end-of-day":
+        summary_result = run_end_of_day_job(config, _gateway(args.gateway), moment=moment, db_path=args.db)
+        print(f"{summary_result.status}: {summary_result.detail}")
+        if summary_result.summary is not None:
+            print(f"morning snapshot: {summary_result.morning_source}")
+            print(f"delivery: {summary_result.delivery_status}: {summary_result.delivery_detail}")
+            if summary_result.proposal_id:
+                print(f"proposal: {summary_result.proposal_id}")
+                print("next:     uv run python scripts/approve.py list")
+        return 0
+    result = run_morning_brief_job(config, _gateway(args.gateway), moment=moment, db_path=args.db)
+    print(f"{result.status}: {result.detail}")
+    if result.brief is not None:
+        print(f"delivery: {result.delivery_status}: {result.delivery_detail}")
+        if result.proposal_id:
+            print(f"proposal: {result.proposal_id}")
+            print("next:     uv run python scripts/approve.py list")
+    return 0
+
+
 def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
@@ -150,7 +182,8 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     mode.add_argument("--once", action="store_true", help="run one job once and exit (the morning brief unless --job says otherwise)")
     mode.add_argument("--print-schedule", action="store_true", help="show the schedule and exit")
     parser.add_argument("--at", help="with --once: act as if it were this time, in the project's timezone")
-    parser.add_argument("--job", choices=["morning", "end-of-day", "weekly"], default="morning", help="with --once: which job to run")
+    parser.add_argument("--job", choices=["morning", "end-of-day", "weekly", "all"], default="morning",
+                        help="with --once: which job to run, or all = a full cycle: every job the schedule above would run, once, none limited")
     parser.add_argument("--channel-briefs", default=os.environ.get("PM_CHANNEL_BRIEFS", ""), metavar="NAMES",
                         help="comma-separated real channels (P1 display names or ids) to make morning and evening briefs for, from P1's real "
                              "records (default: PM_CHANNEL_BRIEFS). Given, the seeded sample project is NOT scheduled unless --with-sample-project")
@@ -186,30 +219,8 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
         except ValueError:
             print(f"--at must look like 2026-09-16T08:00 (read in {config.timezone}); got {args.at!r}")
             return 2
-        if args.job == "weekly":
-            report = weekly.run_weekly_report_scheduled(db_path=args.db, timezone_name=weekly.weekly_schedule().timezone, gateway=_weekly_gateway(args.weekly_gateway),
-                                                        moment=moment)
-            print("weekly report: " + ("not made (see the log)" if report is None else
-                  f"{'proposed' if report.created else 'already proposed'} {report.proposal_id}" if report.proposal_id else f"not offered: {len(report.problems)} problem(s)"))
-            return 0 if report is not None else 1
-        if args.job == "end-of-day":
-            summary_result = run_end_of_day_job(config, _gateway(args.gateway), moment=moment, db_path=args.db)
-            print(f"{summary_result.status}: {summary_result.detail}")
-            if summary_result.summary is not None:
-                print(f"morning snapshot: {summary_result.morning_source}")
-                print(f"delivery: {summary_result.delivery_status}: {summary_result.delivery_detail}")
-                if summary_result.proposal_id:
-                    print(f"proposal: {summary_result.proposal_id}")
-                    print("next:     uv run python scripts/approve.py list")
-            return 0
-        result = run_morning_brief_job(config, _gateway(args.gateway), moment=moment, db_path=args.db)
-        print(f"{result.status}: {result.detail}")
-        if result.brief is not None:
-            print(f"delivery: {result.delivery_status}: {result.delivery_detail}")
-            if result.proposal_id:
-                print(f"proposal: {result.proposal_id}")
-                print("next:     uv run python scripts/approve.py list")
-        return 0
+        if args.job != "all":
+            return _run_one_job(args, config, moment)
 
     sample = args.with_sample_project or not channels
     scheduler = build_scheduler([config] if sample else [], _gateway(args.gateway), db_path=args.db)
@@ -230,6 +241,9 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
         if weekly_schedule:
             _print_weekly(scheduler, weekly_schedule)
         return 0
+
+    if args.once:
+        return _print_cycle(run_full_cycle(scheduler, moment))
 
     catch_up = None if args.no_catch_up else catch_up_on_startup.enable(scheduler, args.db)  # records every run that finishes; queues the ones that were missed
     heartbeat = Heartbeat.default()
@@ -258,6 +272,14 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
         scheduler.shutdown(wait=False)
         heartbeat.remove()
     return 0
+
+
+def _print_cycle(outcomes) -> int:
+    for outcome in outcomes:
+        print(outcome.line())
+    failed = sum(not outcome.ok for outcome in outcomes)
+    print(f"Full cycle: {len(outcomes) - failed} of {len(outcomes)} jobs ran." + (f" {failed} failed (see above)." if failed else ""))
+    return 1 if failed else 0
 
 
 def _print_catch_up(report) -> None:

@@ -98,6 +98,26 @@ def test_the_heartbeat_is_kept_while_the_scheduler_runs_and_removed_when_it_stop
     assert not beat.exists()
 
 
+def test_the_running_scheduler_keeps_beating_not_just_once(runner, seeded_db_path, monkeypatch, tmp_path):
+    beat = tmp_path / "beat" / "scheduler.beat"
+    sleeps: list[int] = []
+    after_second_wait: list[bool] = []
+
+    def pause(_seconds: float) -> None:
+        sleeps.append(1)
+        if len(sleeps) == 1:
+            beat.unlink()  # whatever the first beat left is gone, so only a new beat can bring it back
+            return
+        after_second_wait.append(beat.exists())
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner._time, "sleep", pause)
+
+    runner.main(["--db", str(seeded_db_path), "--gateway", "scripted"])
+
+    assert after_second_wait == [True]
+
+
 def test_a_single_run_leaves_no_heartbeat(runner, seeded_db_path, tmp_path):
     runner.main(["--db", str(seeded_db_path), "--once", "--at", "2026-09-19T08:00", "--gateway", "scripted"])
 
@@ -125,3 +145,15 @@ def test_the_default_heartbeat_sits_in_the_repository_data_folder(monkeypatch):
     path = interface.Heartbeat.default().path
 
     assert path.parts[-3:] == ("data", "heartbeat", "scheduler.beat")
+
+
+def test_a_beat_that_cannot_be_written_does_not_stop_the_scheduler(tmp_path, caplog):
+    blocker = tmp_path / "not-a-folder"
+    blocker.write_text("a file where the heartbeat's folder should be", encoding="utf-8")
+    heartbeat = interface.Heartbeat(blocker / "scheduler.beat")
+
+    heartbeat.beat()
+    heartbeat.remove()
+
+    assert "heartbeat_not_written" in caplog.text
+    assert blocker.read_text(encoding="utf-8").startswith("a file")
