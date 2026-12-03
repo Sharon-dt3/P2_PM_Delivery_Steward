@@ -5,10 +5,14 @@
             summary of the day waits for it (a channel whose digest is 17:30 gets 17:45), never reads a record that is not written yet
 
 Channels are named (P1's display_name, e.g. "p1-agent-test") or given by id, and must be on P1's allowlist.
+
+The same channels are where the other scheduled posts go (the tracker delta, gap detection), so listing them (channel_entries) is separate from scheduling the
+briefs (add_channel_brief_jobs): a scheduler started with --tracker-only does the first and not the second.
 """
 
 from __future__ import annotations
 
+import os
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -25,6 +29,7 @@ from pm.storage.db import DEFAULT_DB_PATH
 
 MORNING_AT = time(8, 0)
 EVENING_AFTER_DIGEST_MINUTES = 15
+ENV_MESSAGE_LABEL = "PM_MESSAGE_LABEL"  # names this P2 on what it posts when more than one posts to a channel, e.g. [Azure DevOps]
 
 
 class UnknownChannel(ValueError):
@@ -63,13 +68,26 @@ def _spec(kind: str):
     return to_spec
 
 
-def add_channel_brief_jobs(scheduler, channels: list[str], *, db_path: str | Path = DEFAULT_DB_PATH, publisher=None,
-                           config_dir: str | Path = P1_CHANNEL_CONFIG_DIR):
-    """Add a morning and an evening job for each named channel to an existing scheduler. Returns [(config, display name)] for the banner."""
+def message_label() -> str:
+    """The label from the environment, ready to put in front of a title ("[Azure DevOps] "), or "" for none."""
+    label = os.environ.get(ENV_MESSAGE_LABEL, "").strip()
+    return f"{label} " if label else ""
+
+
+def channel_entries(channels: list[str], config_dir: str | Path = P1_CHANNEL_CONFIG_DIR) -> list[tuple[ProjectScheduleConfig, str]]:
+    """(config, display name) for each named channel: its own timezone and working days, and the label its posts carry. Schedules nothing."""
+    label = message_label()
     entries: list[tuple[ProjectScheduleConfig, str]] = []
     for name in channels:
         channel_id, display = resolve_channel(name, config_dir)
-        entries.append((channel_schedule_config(channel_id, config_dir), display))
+        entries.append((channel_schedule_config(channel_id, config_dir).model_copy(update={"message_label": label}), display))
+    return entries
+
+
+def add_channel_brief_jobs(scheduler, channels: list[str], *, db_path: str | Path = DEFAULT_DB_PATH, publisher=None,
+                           config_dir: str | Path = P1_CHANNEL_CONFIG_DIR):
+    """Add a morning and an evening job for each named channel to an existing scheduler. Returns [(config, display name)] for the banner."""
+    entries = channel_entries(channels, config_dir)
     for kind in (MORNING, EVENING):
         add_scheduled_jobs(
             scheduler, entries, to_spec=_spec(kind), job_fn=run_channel_brief_job,

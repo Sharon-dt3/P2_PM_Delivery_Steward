@@ -4,7 +4,7 @@ What changed in the tracker today, posted to a real channel a few minutes after 
 
 | | |
 |---|---|
-| Turn it on | `--tracker-delta` on `scripts/run_scheduler.py`, or `PM_TRACKER_DELTA=1`. It needs `--channel-briefs`: it posts to the channels the briefs run for. |
+| Turn it on | `--tracker-delta` on `scripts/run_scheduler.py`, or `PM_TRACKER_DELTA=1`. It needs `--channel-briefs`: it posts to the channels the briefs run for. With `--tracker-only` those channels are named but get no brief from their chat (docs/second_tracker.md). |
 | When | 5 minutes after each channel's evening summary, in the channel's own timezone, on its working days (17:50 Colombo, 13:20 New York for the two test channels). |
 | What | The tracker at the day's morning against the tracker now: **what shipped, what is newly blocked, what is still pending, what else changed**, and how many other open items did not change. Each item that changed is one line, however often it moved. |
 | A quiet day | Nothing is proposed, nothing is posted, and the model is not called. A channel is not told "nothing changed" every evening. |

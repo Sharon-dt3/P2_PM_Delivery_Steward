@@ -41,12 +41,13 @@ load_dotenv()
 from pm.approval import service
 from pm.approval.settings import describe_settings
 from pm.dashboard import p1_panel, p2_panel
+from pm.scheduling.channel_briefs import message_label
 from pm.storage.db import DEFAULT_DB_PATH
 
 DB_PATH = os.environ.get("PM_DB_PATH", str(DEFAULT_DB_PATH))
 
 st.set_page_config(page_title="Approvals", layout="wide")
-st.title("Approvals")
+st.title(f"{message_label()}Approvals")  # a second P2 says which one this page is (docs/second_tracker.md)
 
 policy = service.load_approval_policy()
 approvers = sorted(policy.approver_ids)
