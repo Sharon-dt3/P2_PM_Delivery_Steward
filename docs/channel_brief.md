@@ -26,11 +26,23 @@ DevOps**), followed by **From the team chat**. The evening summary is unchanged.
 | What | the sprint's progress; what each person has blocked, delivered and pending; open items nobody owns; open risks on those items. From the tracker `PM_TRACKER` names |
 | Which items | those of the sprint(s) running that day, plus anything blocked in the same projects. `PM_MORNING_BRIEF_PROJECTS` narrows it |
 | Not read | commits, chat messages, promises: P2's own database holds the seeded sample ones. A risk is shown only when it is about an item shown |
-| Wording | by code, no model: one ticket per line (its key and title) under the person who holds it; a list longer than 30 is cut and says how many more |
+| Wording | by code, no model, in the chat brief's style: counted sections (Blocked, Delivered, Pending, Nobody owns these, Open risks), one ticket per line with who holds it, "none recorded" when empty; a section longer than 30 is cut and says how many more |
 | A part that cannot be made | the message says so in one line and still carries the other part. No error text is ever posted. With neither, nothing is proposed |
 | Approval | the same proposal type and rule as any morning brief: **on a channel where a person has already approved a message, it is auto-approved** |
 
-With `--tracker-only` (a second P2) the morning brief is the tracker's part alone.
+A second P2 (`--tracker-only`) makes the same two-part morning brief from its own tracker. It proposes no tracker or risk batches from the record: the first P2 does that.
+
+## The tracker's part of the end-of-day summary
+
+Opt-in: `PM_EVENING_FROM_TRACKER=1`, or `--tracker-evening`. The summary opens with **From Jira** (or **From Azure DevOps**): what changed since the channel's
+morning, in the running sprint, as counted sections (Shipped, Newly blocked, Moved still open, Other changes), written by code. The chat's part follows.
+
+| | |
+|---|---|
+| Comparison | the same as the tracker delta (docs/tracker_delta.md), with the morning state rebuilt from the tracker's history |
+| Replaces | the separate tracker-changes post: with the switch on it is not scheduled, so there is one evening message. **No model words the changes** |
+| A quiet day | still posted when the chat has a record (the sections say "none recorded"); with no change and no record, nothing is proposed |
+| Approval | the end-of-day rule: auto-approved on a channel where a person has approved a message |
 
 ## Which record
 

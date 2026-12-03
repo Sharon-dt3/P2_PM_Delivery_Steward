@@ -10,10 +10,12 @@
   --once --job all    a full cycle: every job the schedule would have run by now (given the same flags), once, then exit.
                       A job whose time has not come today waits, so no half-day report is made. Where the output goes is decided by --mode (log-only, or live to Teams)
   --print-schedule    show what would run and when, and start nothing
-  --tracker-only      post only what comes from the tracker (tracker delta, gap detection, weekly draft) to the named channels; no brief is made from the
-                      channel's chat. For a second P2 that reads another tracker beside the first
-  --tracker-morning   the morning brief of each channel also reports the tracker (the work items of the sprint running that day). With --tracker-only it is
-                      the whole morning brief
+  --tracker-only      post what comes from the tracker (tracker delta, gap detection, weekly draft) to the named channels; a brief is scheduled only when
+                      the tracker is in it, and nothing is proposed from the channel's chat. For a second P2 that reads another tracker beside the first
+  --tracker-morning   the morning brief of each channel reports the tracker (the work items of the sprint running that day) before the chat. With
+                      --tracker-only this is what gives the second P2 a morning brief at all
+  --tracker-evening   the end-of-day summary of each channel reports what changed in the tracker that day, before the chat. It replaces the separate
+                      tracker-delta post, which is then not scheduled
   --mode log-only|live  the one switch DEB uses: log-only sends nothing to Teams
 
 The job only PROPOSES the brief. What happens next is the approval gate: you
@@ -50,15 +52,19 @@ for _path in (_REPO_ROOT / "src", _P1_REPO_ROOT / "src", _REPO_ROOT / "packages"
 
 
 from pm.approval.settings import describe_settings
+from pm.channelbrief.facts import EVENING, MORNING
 from pm.channelbrief.tracker_section import ENV_ENABLED as ENV_MORNING_FROM_TRACKER
+from pm.channelbrief.tracker_section import (
+    ENV_EVENING_ENABLED as ENV_EVENING_FROM_TRACKER,
+)
 from pm.jobs.end_of_day_job import run_end_of_day_job
 from pm.jobs.morning_brief_job import run_morning_brief_job
 from pm.scheduling import catch_up as catch_up_on_startup
 from pm.scheduling import risk_gaps, tracker_delta
 from pm.scheduling import weekly_report as weekly
 from pm.scheduling.channel_briefs import (
+    add_brief_jobs,
     add_channel_brief_jobs,
-    add_tracker_morning_jobs,
     channel_entries,
 )
 from pm.scheduling.clock import (
@@ -163,21 +169,24 @@ def _tracker_only_problem(args, channels: list[str]) -> str | None:
     return None
 
 
-def _print_channels(scheduler, entries, *, tracker_only: bool, tracker_morning: bool) -> None:
+def _print_channels(scheduler, entries, *, tracker_only: bool, tracker_morning: bool, tracker_evening: bool) -> None:
     if not tracker_only:
         _print_channel_briefs(scheduler, entries)
         if tracker_morning:
             print("  the morning brief reports the tracker first, then the chat")
+        if tracker_evening:
+            print("  the end-of-day summary reports the day's tracker changes first, then the chat")
         return
     now = datetime.now(timezone.utc)
     for channel_config, name in entries:
         print(f"Channel {name} ({channel_config.timezone}); working days: {', '.join(channel_config.working_days)}")
         label = channel_config.message_label.strip()
-        print("  tracker only: no brief is made from this channel's chat" + (f"; posts are labelled {label}" if label else ""))
-        job = scheduler.get_job(f"pm:channel_morning:{channel_config.channel_id}")
-        if job is not None:
-            nxt = job.trigger.get_next_fire_time(None, now)
-            print(f"  channel_morning  at {channel_config.morning_brief_time.strftime('%H:%M')} {channel_config.timezone}  next: {nxt.isoformat() if nxt else 'never'}  (from the tracker)")
+        print("  tracker only: nothing is proposed from this channel's chat" + (f"; posts are labelled {label}" if label else ""))
+        for kind, at in ((MORNING, channel_config.morning_brief_time), (EVENING, channel_config.end_of_day_time)):
+            job = scheduler.get_job(f"pm:channel_{kind}:{channel_config.channel_id}")
+            if job is not None:
+                nxt = job.trigger.get_next_fire_time(None, now)
+                print(f"  channel_{kind:8} at {at.strftime('%H:%M')} {channel_config.timezone}  next: {nxt.isoformat() if nxt else 'never'}  (the tracker, then the chat)")
     for line in describe_settings():
         print(f"  {line}")
 
@@ -239,11 +248,14 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
                              "records (default: PM_CHANNEL_BRIEFS). Given, the seeded sample project is NOT scheduled unless --with-sample-project")
     parser.add_argument("--with-sample-project", action="store_true", help="with --channel-briefs: also schedule the seeded sample project's jobs")
     parser.add_argument("--tracker-only", action="store_true", default=os.environ.get(ENV_TRACKER_ONLY, "") == "1",
-                        help="with --channel-briefs: schedule no brief from the channel's chat, only what is built from the tracker (--tracker-delta, --risk-gaps, "
-                             "--weekly-report). The channels still say where those go (default: PM_TRACKER_ONLY=1)")
+                        help="with --channel-briefs: propose nothing from the chat and schedule only what is built from the tracker (--tracker-delta, --risk-gaps, "
+                             "--weekly-report, and a brief with --tracker-morning or --tracker-evening). The channels say where those go (default: PM_TRACKER_ONLY=1)")
     parser.add_argument("--tracker-morning", action="store_true", default=os.environ.get(ENV_MORNING_FROM_TRACKER, "") == "1",
                         help="with --channel-briefs: put what the tracker says about the running sprint in each channel's morning brief, before what the chat "
-                             "says; with --tracker-only that is the whole brief (default: PM_MORNING_FROM_TRACKER=1; PM_MORNING_BRIEF_PROJECTS narrows it)")
+                             "says (default: PM_MORNING_FROM_TRACKER=1; PM_MORNING_BRIEF_PROJECTS narrows it)")
+    parser.add_argument("--tracker-evening", action="store_true", default=os.environ.get(ENV_EVENING_FROM_TRACKER, "") == "1",
+                        help="with --channel-briefs: put what changed in the tracker that day in each channel's end-of-day summary, before what the chat says; the "
+                             "separate tracker-delta post is then not scheduled (default: PM_EVENING_FROM_TRACKER=1)")
     parser.add_argument("--weekly-report", action="store_true", default=weekly.enabled(),
                         help="also make the weekly status report once a week (PM_WEEKLY_REPORT_AT, default Fri 18:00 Asia/Colombo) and offer it as a proposal; "
                              "never sent (default: PM_WEEKLY_REPORT=1)")
@@ -290,13 +302,20 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     scheduler = build_scheduler([config] if sample else [], _gateway(args.gateway), db_path=args.db)
     if args.tracker_only:
         entries = channel_entries(channels)
-        if args.tracker_morning:
-            add_tracker_morning_jobs(scheduler, entries, db_path=args.db)
+        # a brief carries the chat too, but nothing is proposed from the chat: the first P2 does that
+        for kind, wanted in ((MORNING, args.tracker_morning), (EVENING, args.tracker_evening)):
+            if wanted:
+                add_brief_jobs(scheduler, entries, kind, db_path=args.db, tracker=True, batches=False)
     else:
-        entries = add_channel_brief_jobs(scheduler, channels, db_path=args.db, morning_tracker=args.tracker_morning) if channels else []
-    if args.tracker_morning and not channels:
-        print("--tracker-morning needs --channel-briefs: it goes into the briefs of those channels. Nothing was scheduled for it.")
-    delta_entries = tracker_delta.add_tracker_delta_jobs(scheduler, entries, _gateway(args.gateway), db_path=args.db) if args.tracker_delta and entries else []
+        entries = add_channel_brief_jobs(
+            scheduler, channels, db_path=args.db, morning_tracker=args.tracker_morning, evening_tracker=args.tracker_evening,
+        ) if channels else []
+    if (args.tracker_morning or args.tracker_evening) and not channels:
+        print("--tracker-morning and --tracker-evening need --channel-briefs: they go into the briefs of those channels. Nothing was scheduled for them.")
+    delta_wanted = args.tracker_delta and not args.tracker_evening  # the evening summary carries the day's changes: one evening message, not two
+    delta_entries = tracker_delta.add_tracker_delta_jobs(scheduler, entries, _gateway(args.gateway), db_path=args.db) if delta_wanted and entries else []
+    if args.tracker_delta and args.tracker_evening:
+        print("--tracker-delta: the end-of-day summary carries the day's tracker changes, so no separate post is scheduled.")
     if args.tracker_delta and not entries:
         print("--tracker-delta needs --channel-briefs: it posts to the channels the briefs run for. Nothing was scheduled for it.")
     gap_config = risk_gaps.add_risk_gap_job(scheduler, entries, db_path=args.db, gateway_kind=args.risk_gaps_gateway) if args.risk_gaps else None
@@ -306,7 +325,7 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     if args.print_schedule:
         if sample:
             _print_schedule(scheduler, config)
-        _print_channels(scheduler, entries, tracker_only=args.tracker_only, tracker_morning=args.tracker_morning)
+        _print_channels(scheduler, entries, tracker_only=args.tracker_only, tracker_morning=args.tracker_morning, tracker_evening=args.tracker_evening)
         _print_tracker_delta(scheduler, delta_entries)
         _print_risk_gaps(scheduler, gap_config)
         if weekly_schedule:
@@ -329,7 +348,7 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     _print_catch_up(catch_up)
     if sample:
         _print_schedule(scheduler, config)
-    _print_channels(scheduler, entries, tracker_only=args.tracker_only, tracker_morning=args.tracker_morning)
+    _print_channels(scheduler, entries, tracker_only=args.tracker_only, tracker_morning=args.tracker_morning, tracker_evening=args.tracker_evening)
     _print_tracker_delta(scheduler, delta_entries)
     _print_risk_gaps(scheduler, gap_config)
     if weekly_schedule:

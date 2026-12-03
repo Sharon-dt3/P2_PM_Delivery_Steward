@@ -73,11 +73,11 @@ def propose_channel_brief(
     return _store_once(proposal_type, target, facts.local_date, db_path=db_path, build=build)
 
 
-def propose_morning_with_tracker(
-    message: str, *, section: TrackerSection | None, facts: ChannelBriefFacts | None, channel_id: str, channel_name: str, local_date: str,
+def propose_with_tracker(
+    kind: str, message: str, *, section: TrackerSection | None, facts: ChannelBriefFacts | None, channel_id: str, channel_name: str, local_date: str,
     target_channel: str | None = None, db_path: str | Path = DEFAULT_DB_PATH,
 ) -> tuple[Proposal, bool]:
-    """A morning brief made with the tracker: its tracker part, the chat part when there is one, as one message. Both are written by code from recorded
+    """A morning brief or end-of-day summary made with the tracker: its tracker part, the chat part when there is one, as one message. Both are written by code from recorded
     facts, so nothing in it can have been dropped as ungrounded."""
     target = target_channel or channel_id
     source = "+".join(name for name, part in (("tracker", section), ("channel_record", facts)) if part is not None)
@@ -94,4 +94,5 @@ def propose_morning_with_tracker(
             audit.update(tracker=section.tracker_name, items=len(section.item_ids))
         return payload, {"content": content, "lines": lines, "dropped": {}}, _references(lines), audit
 
-    return _store_once(BRIEF_PROPOSAL_TYPE, target, local_date, db_path=db_path, build=build)
+    proposal_type = BRIEF_PROPOSAL_TYPE if kind == MORNING else EOD_PROPOSAL_TYPE
+    return _store_once(proposal_type, target, local_date, db_path=db_path, build=build)

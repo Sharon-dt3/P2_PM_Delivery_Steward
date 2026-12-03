@@ -44,7 +44,7 @@ def runner():
 
 def schedule(db: Path, *args, **env) -> tuple[int, str]:
     """`run_scheduler.py --print-schedule` in its own process, so no setting from a .env file reaches it."""
-    unset = {name: "" for name in ("PM_TRACKER_DELTA", "PM_TRACKER_ONLY", "PM_CHANNEL_BRIEFS", "PM_WEEKLY_REPORT", "PM_RISK_GAPS", "PM_MESSAGE_LABEL")}
+    unset = {name: "" for name in ("PM_TRACKER_DELTA", "PM_TRACKER_ONLY", "PM_CHANNEL_BRIEFS", "PM_WEEKLY_REPORT", "PM_RISK_GAPS", "PM_MESSAGE_LABEL", "PM_MORNING_FROM_TRACKER", "PM_EVENING_FROM_TRACKER")}
     clean = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), **unset, **env}
     done = subprocess.run(
         [sys.executable, "scripts/run_scheduler.py", "--print-schedule", "--db", str(db), *args],
@@ -86,7 +86,7 @@ def test_only_the_tracker_jobs_are_scheduled_for_the_named_channel(tmp_path):
     assert code == 0
     assert "channel_morning" not in out and "channel_evening" not in out and "morning_brief" not in out
     assert "tracker_delta" in out and "risk_gaps" in out
-    assert "no brief is made from this channel's chat; posts are labelled [Azure DevOps]" in out
+    assert "nothing is proposed from this channel's chat; posts are labelled [Azure DevOps]" in out
 
 
 def test_without_the_flag_the_briefs_are_still_scheduled(tmp_path):

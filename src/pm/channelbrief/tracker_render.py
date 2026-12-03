@@ -1,88 +1,136 @@
-"""The tracker's part of a morning brief as text: one ticket per line under the person who holds it, written by code from the facts.
+"""The tracker's part of a morning brief or an end-of-day summary as text, in the same style as the chat brief beside it (pm.channelbrief.render): sections with a count, one
+bullet per ticket, and "none recorded" where there is nothing, so a section never just vanishes.
 
-No model words it. A ticket's key and title say what it is, and a sentence around each only repeats the person's name; written by code, every line is
-exactly what the tracker holds, and the same facts always make the same message.
+No model words it. Written by code, every line is exactly what the tracker holds, and the same facts always make the same message.
 """
 
 from __future__ import annotations
 
-from pm.reporting.facts import MorningBriefFacts, PersonFacts
+import re
+from dataclasses import dataclass
+
+from pm.reporting.end_of_day_facts import (
+    NEWLY_BLOCKED,
+    OTHER_CHANGES,
+    SHIPPED,
+    STILL_PENDING,
+    EndOfDayFacts,
+    EodItem,
+)
+from pm.reporting.facts import MorningBriefFacts, SprintScopeFacts
+from pm.state.diff import ADDED, FLAPPED, REASSIGNED, REMOVED
 from pm.state.snapshot import UNMAPPED
 
-LINES_PER_LIST = 30  # a longer list is cut and says how many more there are, so one busy person does not make a message nobody reads
+LINES_PER_SECTION = 30  # a longer section is cut and says how many more there are, so a busy sprint does not make a message nobody reads
+NOBODY = "nobody assigned"
 _STATUS_WORDS = {"in_progress": "in progress", "in_review": "in review"}
+_OWN_NAMES = re.compile(r" \((?:backlog|in_progress|in_review|blocked|done|UNMAPPED) to (?:backlog|in_progress|in_review|blocked|done|UNMAPPED)\)$")
 
 
-def _one_line(title: str) -> str:
-    return " ".join(title.split())
+@dataclass(frozen=True)
+class Ticket:
+    ref: str
+    title: str
+    note: str = ""  # who holds it, or its state when nobody does
+
+    def line(self) -> str:
+        return f"- {self.ref}: {' '.join(self.title.split())}" + (f" ({self.note})" if self.note else "")
 
 
-def _ticket(item_id: str, title: str, note: str = "") -> str:
-    return f"- {item_id}: {_one_line(title)}" + (f" ({note})" if note else "")
+def _held(facts: MorningBriefFacts, bucket: str) -> list[Ticket]:
+    """The tickets of one bucket across everyone, a person's own together, each naming who holds it."""
+    return [Ticket(i.item_id, i.title, person.name) for person in facts.people for i in getattr(person, bucket)]
 
 
-def _list(heading: str, lines: list[str]) -> list[str]:
-    more = [f"- and {len(lines) - LINES_PER_LIST} more"] if len(lines) > LINES_PER_LIST else []
-    return ["", f"**{heading} ({len(lines)})**", *lines[:LINES_PER_LIST], *more]
-
-
-def _status(status: str, raw_status: str | None) -> str:
-    return f"the tracker says {raw_status!r}" if status == UNMAPPED else _STATUS_WORDS.get(status, status)
-
-
-def _person_groups(person: PersonFacts, delivered_since: str | None) -> list[tuple[str, str, list[str]]]:
-    """(short name, heading, ticket lines) in the order a reader needs them: what is stuck, what got done, what is left."""
-    delivered = f"Delivered since {delivered_since}" if delivered_since else "Delivered"
-    return [
-        ("Blocked", "Blocked", [_ticket(i.item_id, i.title) for i in person.blocked]),
-        ("Delivered", delivered, [_ticket(i.item_id, i.title) for i in person.delivered]),
-        ("Pending", "Pending", [_ticket(i.item_id, i.title) for i in person.pending]),
+def sections(facts: MorningBriefFacts, *, delivered_by_nobody: tuple[tuple[str, str], ...] = ()) -> list[tuple[str, str, list[Ticket]]]:
+    """(key, heading, tickets) in reading order. Each ticket is in one section only; a blocked one that nobody holds is under Blocked, where it is seen.
+    `delivered_by_nobody` is (id, title) of finished items with no assignee, which belong to no person's facts but are part of what got done."""
+    blocked = _held(facts, "blocked") + [Ticket(u.item_id, u.title, NOBODY) for u in facts.unassigned if u.status == "blocked"]
+    delivered = _held(facts, "delivered") + [Ticket(ref, title, NOBODY) for ref, title in delivered_by_nobody]
+    unowned = [
+        Ticket(u.item_id, u.title, f"the tracker says {u.raw_status!r}" if u.status == UNMAPPED else _STATUS_WORDS.get(u.status, u.status))
+        for u in facts.unassigned if u.status != "blocked"
     ]
+    unmapped = [Ticket(u.item_id, u.title, f"{person.name}; the tracker says {u.raw_status!r}") for person in facts.people for u in person.unmapped]
+    risks = [Ticket(b.risk_id, b.title, f"{b.severity}, {b.related_item_id}" if b.related_item_id else b.severity) for b in facts.blockers]
+    found = [
+        ("blocked", "Blocked", blocked),
+        ("delivered", f"Delivered since {facts.delivered_since}" if facts.delivered_since else "Delivered", delivered),
+        ("pending", "Pending", _held(facts, "pending")),
+        ("unassigned", "Nobody owns these", unowned),
+        ("risk", "Open risks", risks),
+    ]
+    return found + ([("unmapped", "Status not recognised", unmapped)] if unmapped else [])
 
 
-def _person(person: PersonFacts, delivered_since: str | None) -> list[str]:
-    out = ["", f"## {person.name}"]
-    empty = []
-    for short, heading, lines in _person_groups(person, delivered_since):
-        if lines:
-            out += _list(heading, lines)
-        else:
-            empty.append(f"{short}: none")
-    if person.unmapped:
-        out += _list("Status not recognised", [_ticket(u.item_id, u.title, _status(UNMAPPED, u.raw_status)) for u in person.unmapped])
-    if empty:
-        out += ["", ". ".join(empty) + "."]
-    return out
-
-
-def _sprint_line(facts: MorningBriefFacts) -> str:
-    sprint = facts.sprint
+def _sprint_line(sprint: SprintScopeFacts | None) -> str:
     if sprint is None:
         return "No sprint on file covers this date."
     line = f"{sprint.display_name}: day {sprint.day_number} of {sprint.total_days}, {sprint.done_items} of {sprint.total_items} items done."
     return line + (" Other sprints are also running; their tickets are listed too." if sprint.others_current else "")
 
 
-def render_tracker_facts(facts: MorningBriefFacts) -> str:
-    out = [_sprint_line(facts)]
-    for person in facts.people:
-        out += _person(person, facts.delivered_since)
-    if facts.unassigned:
-        out += ["", "## Nobody is assigned"]
-        out += _list("Open", [_ticket(u.item_id, u.title, _status(u.status, u.raw_status)) for u in facts.unassigned])
-    out += ["", f"## Open risks on these tickets ({len(facts.blockers)})"]
-    out += [f"- {b.risk_id} [{b.severity}]: {_one_line(b.title)}" + (f" ({b.related_item_id})" if b.related_item_id else "") for b in facts.blockers]
-    if not facts.blockers:
-        out.append("- none")
+def _source_line(tracker_name: str) -> str:
+    return f"Every line below is read from {tracker_name} or computed from it; none of it is generated."
+
+
+def _blocks(found: list[tuple[str, str, list[Ticket]]]) -> list[str]:
+    out: list[str] = []
+    for _key, heading, tickets in found:
+        out += ["", f"## {heading} ({len(tickets)})"]
+        if not tickets:
+            out.append("- none recorded")
+            continue
+        out += [ticket.line() for ticket in tickets[:LINES_PER_SECTION]]
+        if len(tickets) > LINES_PER_SECTION:
+            out.append(f"- and {len(tickets) - LINES_PER_SECTION} more")
+    return out
+
+
+def render_tracker_facts(facts: MorningBriefFacts, tracker_name: str, *, delivered_by_nobody: tuple[tuple[str, str], ...] = ()) -> str:
+    return "\n".join([_sprint_line(facts.sprint), _source_line(tracker_name), *_blocks(sections(facts, delivered_by_nobody=delivered_by_nobody))])
+
+
+def _what_happened(item: EodItem) -> str:
+    """The change in a few words, with who holds the ticket."""
+    if item.kind == ADDED:
+        change = f"new today, now {_STATUS_WORDS.get(item.after_status, item.after_status)}"
+    elif item.kind == REMOVED:
+        change = "no longer in the tracker"
+    elif item.kind == FLAPPED:
+        change = f"moved and came back to {_STATUS_WORDS.get(item.after_status, item.after_status)}"
+    elif item.kind == REASSIGNED:
+        change = "handed over"
+    else:
+        # the tracker's own status names are what a reader knows; the move's trailing "(in_progress to done)" repeats them in P2's words
+        change = _OWN_NAMES.sub("", item.move) if item.move else f"now {_STATUS_WORDS.get(item.after_status, item.after_status)}"
+    return f"{change}; {item.assignee_name or NOBODY}"
+
+
+def change_sections(facts: EndOfDayFacts) -> list[tuple[str, str, list[Ticket]]]:
+    headings = ((SHIPPED, "Shipped"), (NEWLY_BLOCKED, "Newly blocked"), (STILL_PENDING, "Moved, still open"), (OTHER_CHANGES, "Other changes"))
+    return [(key, heading, [Ticket(i.item_id, i.title, _what_happened(i)) for i in facts.sections[key]]) for key, heading in headings]
+
+
+def render_tracker_changes(facts: EndOfDayFacts, sprint: SprintScopeFacts | None, tracker_name: str, *, since: str) -> str:
+    unchanged = facts.unchanged_open_count
+    out = [_sprint_line(sprint), f"What changed since {since}. {_source_line(tracker_name)}", *_blocks(change_sections(facts))]
+    out += ["", f"{unchanged} other open {'item' if unchanged == 1 else 'items'} in this work did not change."]
     return "\n".join(out)
 
 
-def evidence_lines(facts: MorningBriefFacts) -> list[dict]:
+def _evidence(found: list[tuple[str, str, list[Ticket]]]) -> list[dict]:
     """What each line of the message rests on, kept with the proposal."""
-    found: list[tuple[str, str, str]] = []
-    for person in facts.people:
-        for section, items in (("blocked", person.blocked), ("delivered", person.delivered), ("pending", person.pending), ("unmapped", person.unmapped)):
-            found += [(section, i.item_id, i.title) for i in items]
-    found += [("unassigned", u.item_id, u.title) for u in facts.unassigned]
-    found += [("risk", b.risk_id, b.title) for b in facts.blockers]
-    return [{"section": f"tracker:{section}", "reference_id": reference, "text": _one_line(text), "quote": None} for section, reference, text in found]
+    return [
+        {"section": f"tracker:{key}", "reference_id": ticket.ref, "text": " ".join(ticket.title.split()), "quote": None}
+        for key, _heading, tickets in found
+        for ticket in tickets
+    ]
+
+
+def evidence_lines(facts: MorningBriefFacts, *, delivered_by_nobody: tuple[tuple[str, str], ...] = ()) -> list[dict]:
+    return _evidence(sections(facts, delivered_by_nobody=delivered_by_nobody))
+
+
+def change_evidence_lines(facts: EndOfDayFacts) -> list[dict]:
+    return _evidence(change_sections(facts))

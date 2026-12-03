@@ -7,9 +7,10 @@ approves, edits or rejects it through pm.approval.service (a Teams card, the das
 through the publisher chosen by TEAMS_PUBLISHER_MODE, to a channel on P1's allowlist, logged and audited. With nothing real to report from
 (no record, a stale one, one P1 was not cleared to pass on) it proposes nothing and says why: it never falls back to anything else.
 
-A morning brief can also carry the tracker's part (`tracker=True`; pm.channelbrief.tracker_section), before the chat's. Then either part alone is
-enough to make a brief, and the one that could not be made is said in the message. With `chat=False` there is no chat part at all: the second P2, which
-reads another tracker, leaves the chat to the first.
+Either brief can also carry the tracker's part (`tracker=True`; pm.channelbrief.tracker_section), before the chat's: in the morning where the work stands,
+in the evening what changed today. Then either part alone is enough to make a brief, and the one that could not be made is said in the message. An evening
+on which nothing changed and the chat has no record proposes nothing. With `batches=False` nothing is proposed from the record: a second P2
+reads the same chat as the first, and would otherwise raise the same tracker and risk batches a second time.
 """
 
 from __future__ import annotations
@@ -38,11 +39,12 @@ from pm.channelbrief.facts import (
     P1Directory,
     compute_channel_brief_facts,
 )
-from pm.channelbrief.proposal import propose_channel_brief, propose_morning_with_tracker
-from pm.channelbrief.render import render_message, render_morning_with_tracker
+from pm.channelbrief.proposal import propose_channel_brief, propose_with_tracker
+from pm.channelbrief.render import render_message, render_with_tracker
 from pm.channelbrief.tracker_section import (
     NoTrackerBrief,
     TrackerSection,
+    tracker_changes_section,
     tracker_name,
     tracker_section,
 )
@@ -88,8 +90,8 @@ def run_channel_brief_job(
     outcomes_dir: Path | None = None,
     directory: P1Directory | None = None,
     dry_run: bool = False,
-    chat: bool = True,
     tracker: bool = False,
+    batches: bool = True,
 ) -> ChannelBriefResult:
     """`config` carries the channel's own timezone and working days (from P1's channel config); `kind` is "morning" or "evening".
     Idempotent: a second run for the same channel, day and kind finds the proposal the first made. `dry_run` makes the message and
@@ -100,25 +102,24 @@ def run_channel_brief_job(
 
     if not is_working_day(local_day, config):
         return ChannelBriefResult(**base, status=SKIPPED_NON_WORKING_DAY, detail=f"{local_day} is not a working day for {channel_name}")
-    facts, record_problem = None, None
-    if chat:
-        try:
-            facts = compute_channel_brief_facts(
-                config.channel_id, channel_name, kind, local_day, db_path=db_path, outcomes_dir=outcomes_dir, directory=directory,
-                repos=repos_for(channel_name, config.channel_id), timezone=config.timezone,
-            )
-        except NoUsableRecord as exc:
-            if exc.code not in ("no_record", "record_not_written_yet"):  # a refused record is P1 withholding consent: leave the same row P2's other readers leave
-                _log_refused(db_path, config.channel_id, local_day, exc)
-            record_problem = exc.reason
+    facts, record_problem = None, ""
+    try:
+        facts = compute_channel_brief_facts(
+            config.channel_id, channel_name, kind, local_day, db_path=db_path, outcomes_dir=outcomes_dir, directory=directory,
+            repos=repos_for(channel_name, config.channel_id), timezone=config.timezone,
+        )
+    except NoUsableRecord as exc:
+        if exc.code not in ("no_record", "record_not_written_yet"):  # a refused record is P1 withholding consent: leave the same row P2's other readers leave
+            _log_refused(db_path, config.channel_id, local_day, exc)
+        record_problem = exc.reason
 
-    if kind == MORNING and tracker:
-        return _morning_with_tracker(
-            config, base, facts, record_problem, chat=chat, moment=resolved_moment, local_date=local_day.isoformat(),
-            db_path=db_path, publisher=publisher, policy=policy, dry_run=dry_run,
+    if tracker:
+        return _brief_with_tracker(
+            config, base, facts, record_problem, moment=resolved_moment, local_date=local_day.isoformat(),
+            db_path=db_path, publisher=publisher, policy=policy, dry_run=dry_run, batches=batches,
         )
     if facts is None:
-        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {record_problem or 'this brief has no source switched on'}")
+        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {record_problem}")
 
     label = os.environ.get(ENV_LABEL, "")
     message = render_message(facts, label=label)
@@ -131,18 +132,22 @@ def run_channel_brief_job(
     return ChannelBriefResult(
         **base, status=PROPOSED_FROM_RECORD, detail=f"built from P1's record for {facts.record_date}", message=message, facts=facts,
         delivery_status=status, delivery_detail=detail, proposal_id=proposal_id,
-        batches=_propose_batches(Path(facts.sources["record"]), db_path),
+        batches=_propose_batches(Path(facts.sources["record"]), db_path) if batches else "off",
     )
 
 
-def _morning_with_tracker(
-    config, base, facts: ChannelBriefFacts | None, record_problem: str | None, *, chat: bool, moment: datetime, local_date: str,
-    db_path, publisher, policy, dry_run: bool,
+def _brief_with_tracker(
+    config, base, facts: ChannelBriefFacts | None, record_problem: str, *, moment: datetime, local_date: str,
+    db_path, publisher, policy, dry_run: bool, batches: bool,
 ) -> ChannelBriefResult:
     section: TrackerSection | None = None
     tracker_problem = ""
+    kind = base["kind"]
     try:
-        section = tracker_section(moment, config.timezone, db_path=db_path)
+        if kind == MORNING:
+            section = tracker_section(moment, config.timezone, db_path=db_path)
+        else:
+            section = tracker_changes_section(moment, config.timezone, since=config.morning_brief_time, db_path=db_path)
     except NoTrackerBrief as exc:
         tracker_problem = str(exc)
         logger.warning("channel_brief_no_tracker_part reason=%s cause=%s", exc, repr(exc.__cause__))
@@ -150,28 +155,29 @@ def _morning_with_tracker(
         tracker_problem = f"{tracker_name()} could not be summarised"
         logger.warning("channel_brief_tracker_part_failed error=%s: %s", type(exc).__name__, exc)
 
-    if section is None and facts is None:
-        why = "; ".join(filter(None, (tracker_problem, record_problem)))
+    if facts is None and (section is None or not section.has_news):
+        why = "; ".join(filter(None, (tracker_problem or "nothing changed in the tracker", record_problem)))
         return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {why}")
 
     label = os.environ.get(ENV_LABEL, "") or config.message_label
-    message = render_morning_with_tracker(
-        section.tracker_name if section else tracker_name(), local_date, tracker_content=section.content if section else None,
-        tracker_missing=tracker_problem, facts=facts, chat_missing=record_problem if chat else None, label=label,
+    message = render_with_tracker(
+        kind, section.tracker_name if section else tracker_name(), local_date, tracker_content=section.content if section else None,
+        tracker_missing=tracker_problem, facts=facts, chat_missing=record_problem, label=label,
     )
     made_from = " and ".join(filter(None, (section and section.tracker_name, facts and f"P1's record for {facts.record_date}")))
     if dry_run:
         return ChannelBriefResult(**base, status=PROPOSED_FROM_RECORD, detail=f"dry run: nothing proposed (from {made_from})", message=message, facts=facts)
     status, detail, proposal_id = propose_for_approval(
-        lambda: propose_morning_with_tracker(
-            message, section=section, facts=facts, channel_id=config.channel_id, channel_name=base["channel_name"], local_date=local_date,
+        lambda: propose_with_tracker(
+            kind, message, section=section, facts=facts, channel_id=config.channel_id, channel_name=base["channel_name"], local_date=local_date,
             target_channel=config.publish_channel_id, db_path=db_path,
         ),
         local_date=local_date, db_path=db_path, publisher=publisher, policy=policy,
     )
     return ChannelBriefResult(
         **base, status=PROPOSED_FROM_RECORD, detail=f"built from {made_from}", message=message, facts=facts, delivery_status=status,
-        delivery_detail=detail, proposal_id=proposal_id, batches=_propose_batches(Path(facts.sources["record"]), db_path) if facts else "",
+        delivery_detail=detail, proposal_id=proposal_id,
+        batches=(_propose_batches(Path(facts.sources["record"]), db_path) if batches else "off") if facts else "",
     )
 
 

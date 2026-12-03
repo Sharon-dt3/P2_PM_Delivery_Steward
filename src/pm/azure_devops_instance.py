@@ -23,6 +23,7 @@ COPIED = (
     "AZURE_DEVOPS_ORG_URL", "AZURE_DEVOPS_PAT", "AZURE_DEVOPS_PROJECT",
     "TEAMS_PUBLISHER_MODE", "POWER_AUTOMATE_FLOW_URL", "PM_APPROVER_IDS", "PM_AUTO_APPROVE", "PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN",
     "PM_WEEKLY_REPORT", "PM_WEEKLY_REPORT_AT", "PM_WEEKLY_REPORT_TZ",
+    "PM_CHANNEL_REPOS",  # the commits the chat part of a morning brief shows
 )
 REQUIRED = ("AZURE_DEVOPS_ORG_URL", "AZURE_DEVOPS_PAT", "AZURE_DEVOPS_PROJECT", "POWER_AUTOMATE_FLOW_URL", "PM_APPROVER_IDS")
 
@@ -36,6 +37,7 @@ def fixed_settings(channel: str = DEFAULT_CHANNEL) -> dict[str, str]:
         "PM_TRACKER": "azure_devops",
         "PM_TRACKER_ONLY": "1",
         "PM_MORNING_FROM_TRACKER": "1",
+        "PM_EVENING_FROM_TRACKER": "1",
         "PM_MESSAGE_LABEL": "[Azure DevOps]",
         "PM_CHANNEL_BRIEFS": channel,
         "PM_RISK_LOG_CSV": RISK_LOG,

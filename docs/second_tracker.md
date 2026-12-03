@@ -1,15 +1,16 @@
 # A second P2 for a second tracker
 
-One P2 reads one tracker (`PM_TRACKER`). To have Jira and Azure DevOps live at once, a second P2 runs from its own folder, reads the other tracker, and posts only
+One P2 reads one tracker (`PM_TRACKER`). To have Jira and Azure DevOps live at once, a second P2 runs from its own folder, reads the other tracker, and posts mainly
 what is built from it. The first P2 is not changed.
 
 ## What the second one does
 
 | Job | First P2 | Second P2 (`--tracker-only`) |
 |---|---|---|
-| Morning brief and evening summary from the channel's chat | yes | **no**: they would be posted twice |
-| Morning brief from the tracker (`PM_MORNING_FROM_TRACKER=1`) | yes, before the chat's | yes, on its own |
-| Tracker changes | yes | yes, labelled with `PM_MESSAGE_LABEL` |
+| End-of-day summary (`PM_EVENING_FROM_TRACKER=1`): its tracker's changes, then the chat | yes | yes (replaces its tracker-changes post) |
+| Tracker and risk batches proposed from the chat | yes | **no**: they would be raised twice |
+| Morning brief (`PM_MORNING_FROM_TRACKER=1`): its tracker, then the chat | yes | yes (so a shared channel gets the chat part twice) |
+| Separate tracker-changes post | only without the evening switch | only without the evening switch |
 | Gap detection (proposals) | yes | yes |
 | Weekly report (a draft, never sent) | yes | yes |
 

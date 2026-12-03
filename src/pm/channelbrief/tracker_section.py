@@ -1,6 +1,7 @@
-"""The tracker's part of a channel's morning brief: what the work items of the sprint running today say, and nothing else.
+"""The tracker's part of a channel's morning brief and end-of-day summary: what the work items of the sprint running today say, and nothing else. The
+morning one says where the work stands; the evening one says what changed since the morning, by the same comparison as the tracker delta (pm.state.diff).
 
-The facts are the morning brief's own (pm.reporting.facts), fed with the tracker alone and written by code, one ticket per line (pm.channelbrief
+The facts are the morning brief's own (pm.reporting.facts), fed with the tracker alone and written by code in the chat brief's own style (pm.channelbrief
 .tracker_render). P2's own database holds the seeded sample project's commits, promises and risks, and none of them may reach a real channel, so:
 
   read      work items, sprints and people, from the tracker PM_TRACKER names (Jira, Azure DevOps)
@@ -16,20 +17,28 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from pm.adapters.risk_log import RiskLogMock
 from pm.adapters.tracker_factory import get_tracker, tracker_kind
-from pm.channelbrief.tracker_render import evidence_lines, render_tracker_facts
+from pm.channelbrief.tracker_render import (
+    change_evidence_lines,
+    evidence_lines,
+    render_tracker_changes,
+    render_tracker_facts,
+)
+from pm.reporting.end_of_day_facts import compute_end_of_day_facts
 from pm.reporting.facts import compute_morning_brief_facts
 from pm.seed.build import CHANNEL_ID
+from pm.state.diff import compute_delta
 from pm.state.snapshot import ProjectSnapshot, build_snapshot
 from pm.storage.db import DEFAULT_DB_PATH
 
 ENV_ENABLED = "PM_MORNING_FROM_TRACKER"
+ENV_EVENING_ENABLED = "PM_EVENING_FROM_TRACKER"
 ENV_PROJECTS = "PM_MORNING_BRIEF_PROJECTS"
 _TRACKER_NAMES = {"jira": "Jira", "azure_devops": "Azure DevOps", "mock": "the sample tracker"}
 
@@ -44,6 +53,7 @@ class TrackerSection:
     content: str
     lines: list[dict]  # what each line rests on, for the proposal's evidence
     item_ids: tuple[str, ...]
+    has_news: bool = True  # False for an evening on which nothing in the work changed
 
 
 class _NotRead:
@@ -95,25 +105,80 @@ def in_hand(snapshot: ProjectSnapshot, projects: frozenset[str]) -> ProjectSnaps
     })
 
 
-def tracker_snapshot(moment: datetime, timezone_name: str, *, db_path: str | Path = DEFAULT_DB_PATH, projects: frozenset[str] = frozenset()) -> ProjectSnapshot:
-    """The work in hand as it stood at `moment`. Nothing is stored."""
+def _snapshot(moment: datetime, timezone_name: str, db_path) -> ProjectSnapshot:
+    """Everything the tracker holds as it stood at `moment`, and nothing from P2's own database but the risk log. Nothing is stored."""
     not_read = _NotRead()
-    snapshot = build_snapshot(
+    return build_snapshot(
         get_tracker(db_path=db_path), not_read, not_read, CHANNEL_ID, risk_log=RiskLogMock(db_path=db_path), commitments_store=not_read,
         taken_at=moment.isoformat(), tz_name=timezone_name,
     )
-    return in_hand(snapshot, projects)
 
 
-def tracker_section(moment: datetime, timezone_name: str, *, db_path: str | Path = DEFAULT_DB_PATH) -> TrackerSection:
-    """Raises NoTrackerBrief when there is nothing to report or the tracker cannot be read."""
+def tracker_snapshot(moment: datetime, timezone_name: str, *, db_path: str | Path = DEFAULT_DB_PATH, projects: frozenset[str] = frozenset()) -> ProjectSnapshot:
+    """The work in hand as it stood at `moment`."""
+    return in_hand(_snapshot(moment, timezone_name, db_path), projects)
+
+
+def _delivered_by_nobody(snapshot: ProjectSnapshot, since: str | None) -> tuple[tuple[str, str], ...]:
+    """Finished items with no assignee, by the facts' own rule for "delivered". Without them the Delivered count disagrees with the sprint's."""
+    return tuple(sorted(
+        (item.id, item.title) for item in snapshot.items
+        if item.assignee_id is None and item.status == "done" and (since is None or item.done_at is None or item.done_at >= since)
+    ))
+
+
+def _reading(make) -> TrackerSection:
+    """`make(tracker name)` builds a section. Anything that stops it becomes NoTrackerBrief, whose words are fit for a channel."""
     name = tracker_name()
     try:
-        snapshot = tracker_snapshot(moment, timezone_name, db_path=db_path, projects=configured_projects())
+        return make(name)
     except NoTrackerBrief:
         raise
     except Exception as exc:  # the reason goes to the log through the chained exception, never into a channel
         raise NoTrackerBrief(f"{name} could not be read") from exc
 
-    facts = compute_morning_brief_facts(snapshot)
-    return TrackerSection(name, render_tracker_facts(facts), evidence_lines(facts), tuple(item.id for item in snapshot.items))
+
+def tracker_section(moment: datetime, timezone_name: str, *, db_path: str | Path = DEFAULT_DB_PATH) -> TrackerSection:
+    """Where the work stands, for a morning brief. Raises NoTrackerBrief when there is nothing to report or the tracker cannot be read."""
+    def make(name: str) -> TrackerSection:
+        snapshot = tracker_snapshot(moment, timezone_name, db_path=db_path, projects=configured_projects())
+        facts = compute_morning_brief_facts(snapshot)
+        done = _delivered_by_nobody(snapshot, facts.delivered_since)
+        return TrackerSection(
+            name, render_tracker_facts(facts, name, delivered_by_nobody=done), evidence_lines(facts, delivered_by_nobody=done),
+            tuple(item.id for item in snapshot.items),
+        )
+
+    return _reading(make)
+
+
+def tracker_changes_section(
+    moment: datetime, timezone_name: str, *, since: time, db_path: str | Path = DEFAULT_DB_PATH,
+) -> TrackerSection:
+    """What changed in the work in hand since `since` that day (the channel's morning), for an end-of-day summary. The morning state is rebuilt from the
+    tracker's own history. Raises NoTrackerBrief like tracker_section."""
+    def make(name: str) -> TrackerSection:
+        projects = configured_projects()
+        zone = ZoneInfo(timezone_name)
+        morning_moment = datetime.combine(moment.astimezone(zone).date(), since, tzinfo=zone)
+        evening = _snapshot(moment, timezone_name, db_path)
+        morning = _snapshot(morning_moment, timezone_name, db_path)
+        now_in_hand = in_hand(evening, projects)
+        # what was in hand this morning counts too: a ticket unblocked and closed today would otherwise drop out of the comparison
+        wanted = {item.id for item in now_in_hand.items}
+        try:
+            wanted |= {item.id for item in in_hand(morning, projects).items}
+        except NoTrackerBrief:
+            pass  # no sprint was running at this morning's time: the day compares what is in hand now
+        before, after = (
+            snapshot.model_copy(update={"items": [item for item in snapshot.items if item.id in wanted]}) for snapshot in (morning, evening)
+        )
+        delta = compute_delta(before, after, get_tracker(db_path=db_path))
+        facts = compute_end_of_day_facts(delta, before, after, morning_source="reconstructed")
+        sprint = compute_morning_brief_facts(now_in_hand).sprint
+        return TrackerSection(
+            name, render_tracker_changes(facts, sprint, name, since=since.strftime("%H:%M")), change_evidence_lines(facts),
+            tuple(facts.changed_ids), has_news=bool(facts.changed_ids),
+        )
+
+    return _reading(make)
