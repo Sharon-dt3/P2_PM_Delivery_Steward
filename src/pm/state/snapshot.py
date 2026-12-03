@@ -44,6 +44,7 @@ that genuinely predates them.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from p1.adapters.teams_reader import TeamsMessage, TeamsReader
 from pydantic import BaseModel
@@ -207,6 +208,19 @@ what lets two consecutive snapshots be told apart once persisted.
     )
 
 
+class NotRead:
+    """A source a snapshot is to leave empty: it answers like a code host, a commitments store and a chat reader with nothing in them."""
+
+    def list_commits(self, since: str | None = None) -> list:
+        return []
+
+    def list_commitments(self, member_id: str | None = None) -> list:
+        return []
+
+    def list_messages(self, channel_id: str, *args, **kwargs) -> SimpleNamespace:
+        return SimpleNamespace(messages=[])
+
+
 def build_current_snapshot(
     db_path=None,
     *,
@@ -222,20 +236,26 @@ def build_current_snapshot(
     adapter itself. Callers who want different adapters (a future real
     tracker/code-host implementation, or a test double) should call
     build_snapshot() directly instead. identities defaults to the map in
-    data/identities.json (empty when there is no such file)."""
+    data/identities.json (empty when there is no such file).
+
+    With a real tracker (PM_TRACKER is jira or azure_devops) commits, promises and chat messages are NOT read: this repo's stand-ins for them hold only
+    the seeded sample project, which is never part of a real project. Nothing sample can reach a real report whatever the database holds."""
     from pm.adapters.code_host import CodeHostMock
     from pm.adapters.commitments import CommitmentsMock
     from pm.adapters.risk_log import RiskLogMock
     from pm.adapters.teams import get_teams_reader
-    from pm.adapters.tracker_factory import get_tracker
+    from pm.adapters.tracker_factory import get_tracker, tracker_kind
     from pm.storage.db import DEFAULT_DB_PATH
 
     resolved_db_path = db_path if db_path is not None else DEFAULT_DB_PATH
     tracker = get_tracker(db_path=resolved_db_path)
-    code_host = CodeHostMock(db_path=resolved_db_path)
-    teams_reader = get_teams_reader(db_path=resolved_db_path)
+    if tracker_kind() == "mock":
+        code_host = CodeHostMock(db_path=resolved_db_path)
+        teams_reader = get_teams_reader(db_path=resolved_db_path)
+    else:
+        code_host = teams_reader = NotRead()
     risk_log = RiskLogMock(db_path=resolved_db_path)
-    commitments_store = CommitmentsMock(db_path=resolved_db_path)
+    commitments_store = CommitmentsMock(db_path=resolved_db_path) if tracker_kind() == "mock" else NotRead()
     return build_snapshot(
         tracker,
         code_host,

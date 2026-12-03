@@ -10,6 +10,8 @@ data/*.db-shm
 data/*.jsonl
 # The second P2's own risk log (docs/second_tracker.md)
 data/risk_log_azure_devops.csv
+data/risk_log_jira.csv
+data/backups/
 /outcomes/
 .env
 

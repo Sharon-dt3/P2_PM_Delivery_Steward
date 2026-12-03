@@ -19,7 +19,6 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, time
 from pathlib import Path
-from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from pm.adapters.risk_log import RiskLogMock
@@ -34,7 +33,7 @@ from pm.reporting.end_of_day_facts import compute_end_of_day_facts
 from pm.reporting.facts import compute_morning_brief_facts
 from pm.seed.build import CHANNEL_ID
 from pm.state.diff import compute_delta
-from pm.state.snapshot import ProjectSnapshot, build_snapshot
+from pm.state.snapshot import NotRead, ProjectSnapshot, build_snapshot
 from pm.storage.db import DEFAULT_DB_PATH
 
 ENV_ENABLED = "PM_MORNING_FROM_TRACKER"
@@ -54,19 +53,6 @@ class TrackerSection:
     lines: list[dict]  # what each line rests on, for the proposal's evidence
     item_ids: tuple[str, ...]
     has_news: bool = True  # False for an evening on which nothing in the work changed
-
-
-class _NotRead:
-    """The sources a tracker-only snapshot leaves empty (see the module docstring)."""
-
-    def list_commits(self, since: str | None = None) -> list:
-        return []
-
-    def list_commitments(self, member_id: str | None = None) -> list:
-        return []
-
-    def list_messages(self, channel_id: str, *args, **kwargs) -> SimpleNamespace:
-        return SimpleNamespace(messages=[])
 
 
 def tracker_name() -> str:
@@ -107,7 +93,7 @@ def in_hand(snapshot: ProjectSnapshot, projects: frozenset[str]) -> ProjectSnaps
 
 def _snapshot(moment: datetime, timezone_name: str, db_path) -> ProjectSnapshot:
     """Everything the tracker holds as it stood at `moment`, and nothing from P2's own database but the risk log. Nothing is stored."""
-    not_read = _NotRead()
+    not_read = NotRead()
     return build_snapshot(
         get_tracker(db_path=db_path), not_read, not_read, CHANNEL_ID, risk_log=RiskLogMock(db_path=db_path), commitments_store=not_read,
         taken_at=moment.isoformat(), tz_name=timezone_name,
