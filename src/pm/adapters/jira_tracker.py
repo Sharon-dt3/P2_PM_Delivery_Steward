@@ -37,9 +37,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
-import yaml
 
+from pm.adapters.read_http import send_with_retries
+from pm.adapters.status_map import StatusMap as _StatusMap
 from pm.adapters.tracker import (
+    NO_SPRINT,
     Assignee,
     ItemComment,
     ItemFilter,
@@ -47,24 +49,19 @@ from pm.adapters.tracker import (
     Sprint,
     Tracker,
     TrackerItem,
+    TrackerReadOnlyError,
     TransitionRecord,
 )
-from pm.seed.build import CANONICAL_STATUSES
+
+__all__ = ["NO_SPRINT", "TrackerReadOnlyError"]  # still importable from here, where they were first written
 
 DEFAULT_STATUS_MAP_PATH = Path(__file__).resolve().parents[3] / "config" / "jira_status_map.yaml"
-NO_SPRINT = "none"
 PAGE = 100
-RETRY_STATUSES = frozenset({429, 502, 503, 504})
-MAX_TRIES = 3
 SPRINT_SCHEMA = "com.pyxis.greenhopper.jira:gh-sprint"
 
 
 class JiraError(Exception):
     """A Jira call failed. The message says why and carries no address, token or query value."""
-
-
-class TrackerReadOnlyError(Exception):
-    """The Jira tracker is read-only, so nothing was written to Jira."""
 
 
 class _NotFound(JiraError):
@@ -83,34 +80,10 @@ class _BadRequest(JiraError):
 # ---- statuses
 
 
-class StatusMap:
-    """Jira status name -> one of P2's five statuses, from an explicit table. Matching ignores case and surrounding spaces and nothing else."""
+class StatusMap(_StatusMap):
+    """Jira status name -> one of P2's five statuses, from an explicit table (pm.adapters.status_map). A bad table raises JiraError."""
 
-    def __init__(self, table: dict[str, list[str]]) -> None:
-        self._by_name: dict[str, str] = {}
-        for canonical, names in table.items():
-            if canonical not in CANONICAL_STATUSES:
-                raise JiraError(f"the status map names {canonical!r}, which is not one of P2's statuses: {', '.join(sorted(CANONICAL_STATUSES))}")
-            for name in names or []:
-                key = str(name).strip().lower()
-                if key in self._by_name and self._by_name[key] != canonical:
-                    raise JiraError(f"the status map lists {name!r} under both {self._by_name[key]} and {canonical}")
-                self._by_name[key] = canonical
-
-    @classmethod
-    def from_file(cls, path: str | Path) -> StatusMap:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-        table = data.get("statuses")
-        if not isinstance(table, dict):
-            raise JiraError(f"{path}: expected a 'statuses:' table mapping each of P2's statuses to a list of Jira status names")
-        return cls({str(k): list(v or []) for k, v in table.items()})
-
-    def apply(self, jira_status: str) -> str:
-        """P2's status for this Jira status, or the Jira status exactly as Jira spells it when the table does not list it."""
-        return self._by_name.get(jira_status.strip().lower(), jira_status)
-
-    def is_mapped(self, jira_status: str) -> bool:
-        return jira_status.strip().lower() in self._by_name
+    error = JiraError
 
 
 # ---- settings
@@ -201,28 +174,23 @@ class JiraTracker(Tracker):
     # ---- the HTTP part
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        for attempt in range(1, MAX_TRIES + 1):
-            try:
-                response = self._http.get(path, params=params)
-            except httpx.TransportError as exc:
-                if attempt == MAX_TRIES:
-                    raise JiraError(f"could not reach Jira ({type(exc).__name__}) on GET {path}") from None
-                self._sleep(attempt)
-                continue
-            if response.status_code in RETRY_STATUSES and attempt < MAX_TRIES:
-                wait = response.headers.get("Retry-After", "")
-                self._sleep(min(float(wait), 30.0) if wait.replace(".", "", 1).isdigit() else float(attempt))
-                continue
-            if response.status_code == 401:
-                raise JiraError("Jira rejected the credentials (HTTP 401). Check JIRA_EMAIL and JIRA_API_TOKEN, and that the token has not expired.")
-            if response.status_code == 403:
-                raise JiraError(f"Jira refused access (HTTP 403) on GET {path}. The account cannot see this.")
-            if response.status_code == 404:
-                raise _NotFound(path)
-            if response.status_code >= 400:
-                raise _BadRequest(path, response.status_code)
-            return response.json()
-        raise JiraError(f"Jira did not answer GET {path}")  # unreachable; keeps the type checker satisfied
+        response = send_with_retries(
+            self._http,
+            "GET",
+            path,
+            params=params,
+            sleep=self._sleep,
+            unreachable=lambda exc: JiraError(f"could not reach Jira ({type(exc).__name__}) on GET {path}"),
+        )
+        if response.status_code == 401:
+            raise JiraError("Jira rejected the credentials (HTTP 401). Check JIRA_EMAIL and JIRA_API_TOKEN, and that the token has not expired.")
+        if response.status_code == 403:
+            raise JiraError(f"Jira refused access (HTTP 403) on GET {path}. The account cannot see this.")
+        if response.status_code == 404:
+            raise _NotFound(path)
+        if response.status_code >= 400:
+            raise _BadRequest(path, response.status_code)
+        return response.json()
 
     def _pages(self, path: str, key: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         """Every entry of a startAt/maxResults list (comments, sprints, people)."""

@@ -132,6 +132,7 @@ Added by the Jira work, beyond the plan's task list:
 | Weekly report lists every current sprint and counts every blocked and unmapped item, in a sprint or not | Done | Yes | `reporting/weekly.py`, `reporting/weekly_check.py`, `state/current_sprint.py` |
 | Brief picks one current sprint by one rule when several overlap, and says so | Done | Yes | `state/current_sprint.py`, `reporting/facts.py` |
 | Risk log accepts an item of any tracker | Done | Yes | `risklog/csv_store.py` |
+| Azure DevOps tracker, read-only (EN-02) | Built, **not yet read from a real one** | No | `adapters/azure_devops_tracker.py`, `adapters/azure_devops_mapping.py`, `config/azure_devops/<project>.yaml`, `docs/azure_devops_mapping.md`, `scripts/check_azure_devops_tracker.py` |
 | Jira writes (comments, moves, new items) | **Not built** | No | planned as a proposal-only stage first |
 | Per-channel project lists | **Not built** | No | `PM_JIRA_PROJECTS` is one global list |
 | Commits read from Jira | **Not built** | No | needs GitHub connected to Jira by an admin; commits are read from local git (`PM_CHANNEL_REPOS`) |
@@ -147,6 +148,21 @@ Added by the Jira work, beyond the plan's task list:
 - **Names.** Every person who owns an item is named by the name Jira shows on the item.
 - **Several sprints.** The morning brief is about one sprint: with several under way it takes the one with the most items (then the earliest start) and says that others are under way. The weekly report lists every current sprint, and its blocked, unmapped and completed figures cover every project, in a sprint or not.
 - **Not Jira.** The risk log, commits and commitments are P2's own stores. The risk log is `risk_log/risks.csv`.
+
+## Azure DevOps integration (EN-02)
+
+Built and tested against a simulated Azure DevOps; **not yet read from a real one in this file's last revision** (run `scripts/check_azure_devops_tracker.py` first).
+
+- **Switch.** `PM_TRACKER=azure_devops`. Needs `AZURE_DEVOPS_ORG_URL`, `AZURE_DEVOPS_PAT` and `AZURE_DEVOPS_PROJECT` in `.env`, the same names the Azure DevOps summary agent uses. Only the read-only `AZURE_DEVOPS_PAT` is used; the loader's `AZURE_DEVOPS_LOADER_PAT` is never read. The default stays `mock`.
+- **Read-only.** Every request is a `GET`, except the two Azure DevOps only offers as a `POST` although they only read (a WIQL query and a batch read of work items). `add_comment`, `transition` and `create_item` raise `TrackerReadOnlyError`; an approved batch that would write is refused with that reason and nothing is sent.
+- **One mapping file per project.** `config/azure_devops/<project>.yaml` holds that project's state-to-status table, the work item types read as items, its id prefix, its sprint rules and where each of the PRD's 15 attributes comes from (ADR-026: the per-project profile is separate, LR-11). The format is in `docs/azure_devops_mapping.md`; a bad file is refused with a message naming the file. A state not in the table is `UNMAPPED` with its raw name. `Removed` is not listed yet: P2 has no status for dropped work.
+- **Errors.** A refused token, a missing item, a busy server (tried 3 times, then given up) and a reply in a shape the reader does not expect are each reported as an error that says what was wrong, and none carries an address or a token.
+- **Item ids.** Azure DevOps ids are bare numbers; P2 writes `FSP-1234` (the prefix is in the project's mapping file), so every place that finds an id in text works unchanged.
+- **The 15 attributes.** `AzureDevOpsTracker.attributes_of(item_id)` resolves all 15 of the PRD's attributes for one work item, each with its value, source and, when it has none, the reason. Effort at completion is actual + effort to complete and variance is effort at completion − estimate, and both say "cannot compute" when an input is missing (never zero-filled). Capacity comes from configuration (LR-21), not the work item. Every effort figure is labelled with its unit, hours or points, set per project in its mapping file (G-46); effort in two units is never added or compared ("cannot compute"). Epic name and parent are left for LR-12.
+- **History.** `blocked_since` and `done_at` come from the item itself. The full history is read per item only when asked for, which a snapshot at a past time does for every item (one request each).
+- **Sprints.** The iterations of the project, by the path items name them with (`Field Service Portal\Sprint 1`).
+- **Roster.** The owners of items, plus team members when the token may read teams.
+- **Shared with Jira.** The status table (`adapters/status_map.py`), the retrying request (`adapters/read_http.py`) and the read-only error (`adapters/tracker.py`).
 
 ## Known limits and what is not built
 
@@ -187,7 +203,9 @@ Names only; values live in `.env` (see `.env.example`). Jobs that message people
 
 | Setting | What it does |
 |---|---|
-| `PM_TRACKER` | `mock` (default) or `jira` |
+| `PM_TRACKER` | `mock` (default), `jira` or `azure_devops` |
+| `AZURE_DEVOPS_ORG_URL`, `AZURE_DEVOPS_PAT`, `AZURE_DEVOPS_PROJECT` | Azure DevOps access (the read-only token; project names, comma-separated) |
+| `PM_AZURE_DEVOPS_TIMEZONE`, `PM_AZURE_DEVOPS_MAPPING_DIR` | Timezone for dates; folder of the mapping files |
 | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira Cloud access |
 | `PM_JIRA_PROJECTS` | Project keys, or `*` for every project |
 | `PM_JIRA_TIMEZONE`, `PM_JIRA_STATUS_MAP` | Timezone for dates; path of the status table |
@@ -209,6 +227,7 @@ Names only; values live in `.env` (see `.env.example`). Jobs that message people
 bash ../P3_Agents/data/live/services.sh health        # which services are live
 bash ../P3_Agents/data/live/services.sh start all     # after a reboot
 uv run python scripts/check_jira_tracker.py           # read-only check of the Jira connection
+uv run python scripts/check_azure_devops_tracker.py   # read-only check of the Azure DevOps connection
 uv run pytest -q                                      # the test suite (touches no live data)
 uv run python scripts/run_eval.py                     # the golden cases, scripted gateway
 uv run python scripts/run_eval.py --live-bedrock      # the same, with Claude on Bedrock

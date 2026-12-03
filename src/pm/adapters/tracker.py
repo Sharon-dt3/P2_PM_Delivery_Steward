@@ -12,8 +12,10 @@ packages/spine/src/spine/adapters/teams_reader.py).
 
 TrackerMock is the implementation over this repo's own seeded fixture
 (PM-01/02, src/pm/seed/build.py). JiraTracker (pm.adapters.jira_tracker)
-is the real one, read-only, over Jira Cloud. pm.adapters.tracker_factory
-picks between them (PM_TRACKER=mock|jira), so no caller needs to change.
+is a real one, read-only, over Jira Cloud, and AzureDevOpsTracker
+(pm.adapters.azure_devops_tracker) another, over Azure DevOps Services.
+pm.adapters.tracker_factory picks between them
+(PM_TRACKER=mock|jira|azure_devops), so no caller needs to change.
 
 The master plan's own edge cases for this adapter, and where each one
 is actually exercised:
@@ -133,6 +135,13 @@ class ItemNotFoundError(Exception):
 class DuplicateItemError(Exception):
     """Raised by create_item() when payload.id already names an
     existing item -- the master plan's own "duplicate item" edge case."""
+
+
+class TrackerReadOnlyError(Exception):
+    """A real tracker (Jira, Azure DevOps) is read-only here, so nothing was written to it. Raised by create_item(), add_comment() and transition()."""
+
+
+NO_SPRINT = "none"  # the sprint id of an item a real tracker lists in no sprint
 
 
 class Tracker(ABC):

@@ -1,0 +1,69 @@
+# How P2 reads ONE Azure DevOps project: Field Service Portal (EN-02, ADR-026: the mapping is its own file; the per-project profile is separate, LR-11).
+# Used only when PM_TRACKER=azure_devops. Nothing here is a secret. P2 only reads: it never creates, moves or comments on a work item.
+# The format is written down in docs/azure_devops_mapping.md. There is one file per project, named after it in lower case (field-service-portal.yaml).
+#
+# Edit this to match DT3's real process. scripts/check_azure_devops_tracker.py reads the real project, lists every state in use and says which ones this
+# table does not cover, and counts how many items actually carry each field named below.
+
+# The project this file is for, exactly as AZURE_DEVOPS_PROJECT names it.
+project: Field Service Portal
+
+# P2 writes an item as <prefix>-<Azure DevOps id> (FSP-1234), the shape every other tracker's ids have, so the places that find an item id in a commit message,
+# a promise in chat or a channel record need no change. Capital letters and digits, 2 to 10 characters; no two projects may share one.
+id_prefix: FSP
+
+# Which work item types P2 reads as items. The others (Epic, Feature) give the structure and are not items of their own.
+work_types: ["User Story", "Task", "Bug"]
+
+# Which Azure DevOps state names are which of P2's five statuses: backlog, in_progress, blocked, in_review, done.
+# This table is the ONLY mapping. A state that is not listed is passed on exactly as Azure DevOps spells it, and P2 shows it as UNMAPPED with that raw value
+# (it is never filed under the nearest status, and Azure DevOps' own state categories are not used to guess). Matching ignores case and spaces around the
+# name and nothing else. A name may appear under one status only.
+#
+# First draft, to be confirmed against DT3's real workflow (the Agile process names New, Active, Resolved, Closed, Removed; Scrum names New, Approved,
+# Committed, Done, Removed). Removed is deliberately not listed yet: P2 has no status for dropped work, so it shows as UNMAPPED until that is decided.
+statuses:
+  backlog: ["New", "To Do", "Proposed", "Approved"]
+  in_progress: ["Active", "In Progress", "Committed"]
+  in_review: ["Resolved", "In Review", "Testing"]
+  blocked: ["Blocked", "On Hold"]
+  done: ["Closed", "Done"]
+
+# Sprints are the project's iterations that have a start and a finish date; an item's sprint is the iteration path it sits in (Field Service Portal\Sprint 1).
+# Both settings are optional. no_sprint: the iteration paths that mean "in no sprint" (default: the project's own name, the root of the tree).
+# depth: how many levels of the iteration tree are read (default 10, at most 20).
+sprints:
+  no_sprint: ["Field Service Portal"]
+  depth: 10
+
+# The 15 attributes of the PRD (Appendix B). Project Name is not here: it comes from the per-project profile (LR-11).
+# kind says where each one comes from:
+#   field       read from this Azure DevOps field (by its reference name)
+#   item-model  belongs to the item model (LR-12), which does not exist yet; named here so it is not lost
+#   calculated  worked out from other attributes, never read; never mapped
+#   no-source   no source has been named yet
+# The three effort attributes (estimated_effort, actual_effort, effort_to_complete) also say their unit, hours or points (G-46): this project's scheduling fields are hours.
+# A project that estimates in story points names its own unit here, and effort in two units is never added or compared.
+# P2 uses task_id, task_description (the title), assigned_to, status and sprint_no today; the rest are recorded so the item model can read them, and the check
+# script reports how many items carry each one. A field name that does not exist in the project is reported by the check script, it does not stop P2 reading.
+# Field names checked against the real project on 3 Dec 2026 (scripts/check_azure_devops_tracker.py, read-only). Appendix B of the PRD names Effort, Business Value
+# and Component; this project has none of them, so the three effort attributes are read from Azure DevOps's own scheduling fields: OriginalEstimate, CompletedWork
+# and RemainingWork (on its tasks; its user stories carry StoryPoints). epic_name (System.Tags) and parent (System.Parent) are not found as plain fields here:
+# no item carries a tag, and a parent is a link between items (the epic name is then the title of the Epic above it), so reading them needs the item model. Decided
+# 3 Dec 2026: left for LR-12. They stay named so they are not lost.
+attributes:
+  epic_name: {kind: field, field: System.Tags}
+  task_id: {kind: field, field: System.Id}
+  task_description: {kind: field, field: System.Title}
+  assigned_to: {kind: field, field: System.AssignedTo}
+  status: {kind: field, field: System.State}
+  parent: {kind: field, field: System.Parent}
+  sprint_no: {kind: field, field: System.IterationPath}
+  estimated_effort: {kind: field, field: Microsoft.VSTS.Scheduling.OriginalEstimate, unit: hours}
+  actual_effort: {kind: field, field: Microsoft.VSTS.Scheduling.CompletedWork, unit: hours}
+  effort_to_complete: {kind: field, field: Microsoft.VSTS.Scheduling.RemainingWork, unit: hours}
+  feature_name: {kind: item-model}
+  effort_at_completion: {kind: calculated}
+  variance: {kind: calculated}
+  capacity: {kind: calculated}
+  variance_reason: {kind: no-source}

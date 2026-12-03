@@ -540,7 +540,7 @@ def test_pm_tracker_jira_without_its_settings_fails_loudly(monkeypatch):
 
 def test_an_unknown_tracker_name_is_refused(monkeypatch):
     monkeypatch.setenv("PM_TRACKER", "trello")
-    with pytest.raises(ValueError, match="mock or jira"):
+    with pytest.raises(ValueError, match="mock, jira or azure_devops"):
         tracker_factory.get_tracker()
 
 
@@ -550,7 +550,7 @@ def test_the_snapshot_reads_the_tracker_the_factory_gives(monkeypatch, seeded_db
 
     fake = FakeJira([issue("RSA-1", "In Progress", assignee="acc-1", sprints=[sprint(7)]), issue("RSA-2", "Waiting on vendor")], board_sprints={1: [sprint(7)]}, people=[{"accountId": "acc-1", "displayName": "Ann"}])
     monkeypatch.setenv("PM_TRACKER", "jira")
-    monkeypatch.setattr(tracker_factory, "_jira", tracker(fake))
+    monkeypatch.setitem(tracker_factory._built, "jira", tracker(fake))
     snapshot = build_current_snapshot(db_path=seeded_db_path)
     assert {i.id: (i.status, i.raw_status) for i in snapshot.items} == {"RSA-1": ("in_progress", "in_progress"), "RSA-2": (UNMAPPED, "Waiting on vendor")}
 
