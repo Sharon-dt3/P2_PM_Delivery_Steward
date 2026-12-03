@@ -16,6 +16,22 @@ stored permalink, the same form as P1's daily digest; with no link stored the li
 date, an item made from a message, who had no say). The same facts always make the same message. A section with nothing in it says
 "none recorded"; a long one is cut at 5 lines and says how many more there are.
 
+## The tracker's part of the morning brief
+
+Opt-in: `PM_MORNING_FROM_TRACKER=1`, or `--tracker-morning` on `scripts/run_scheduler.py`. The morning brief then opens with **From Jira** (or **From Azure
+DevOps**), followed by **From the team chat**. The evening summary is unchanged.
+
+| | |
+|---|---|
+| What | the project morning brief (what each person delivered, has pending and has blocked; open items nobody owns; the sprint's progress) from the tracker `PM_TRACKER` names |
+| Which items | those of the sprint(s) running that day, plus anything blocked in the same projects. `PM_MORNING_BRIEF_PROJECTS` narrows it |
+| Not read | commits, chat messages, promises: P2's own database holds the seeded sample ones. A risk is shown only when it is about an item shown |
+| Wording | by the model, each line grounded in a recorded fact; a message with a line that could not be grounded waits for a person |
+| A part that cannot be made | the message says so in one line and still carries the other part. No error text is ever posted. With neither, nothing is proposed |
+| Approval | the same proposal type and rule as any morning brief: **on a channel where a person has already approved a message, it is auto-approved** |
+
+With `--tracker-only` (a second P2) the morning brief is the tracker's part alone.
+
 ## Which record
 
 * **Morning** (08:00 in the channel's own timezone): the newest record **before today**, i.e. what the team said on the last working day. If that

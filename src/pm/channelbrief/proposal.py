@@ -18,7 +18,42 @@ from pm.approval.audit import AGENT, write_audit
 from pm.approval.proposals import BRIEF_PROPOSAL_TYPE, EOD_PROPOSAL_TYPE
 from pm.channelbrief.facts import MORNING, ChannelBriefFacts
 from pm.channelbrief.render import evidence_lines, render_message
+from pm.channelbrief.tracker_section import TrackerSection
 from pm.storage.db import DEFAULT_DB_PATH
+
+
+def _store_once(proposal_type: str, target: str, local_date: str, *, db_path, build) -> tuple[Proposal, bool]:
+    """One proposal per channel per local day per type. `build()` is called only when there is none yet and returns (payload, original model
+    output, source references, audit details)."""
+    key = f"{proposal_type}:{target}:{local_date}"
+    store = ProposalStore(db_path)
+    existing = store.get_by_idempotency_key(key)
+    if existing is not None:
+        return existing, False
+
+    payload, original, source_refs, audit = build()
+    proposal = store.create(type=proposal_type, payload=payload, original_model_output=original, source_refs=source_refs, idempotency_key=key)
+    write_audit(
+        db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
+        details={"type": proposal_type, "target": target, "local_date": local_date, **audit},
+    )
+    return proposal, True
+
+
+def _references(lines: list[dict]) -> list[str]:
+    return sorted({line["reference_id"] for line in lines if line["reference_id"]})
+
+
+def _payload(channel_id: str, channel_name: str, target: str, local_date: str, content: str, source: str) -> dict:
+    return {
+        "channel_id": channel_id,
+        "target_channel": target,
+        "channel_display_name": channel_name,
+        "local_date": local_date,
+        "snapshot_taken_at": datetime.now(timezone.utc).isoformat(),
+        "source": source,
+        "content": content,
+    }
 
 
 def propose_channel_brief(
@@ -27,33 +62,36 @@ def propose_channel_brief(
     """Returns (proposal, created); `created` is False when this channel already has one for this day and kind (in any status)."""
     proposal_type = BRIEF_PROPOSAL_TYPE if facts.kind == MORNING else EOD_PROPOSAL_TYPE
     target = target_channel or facts.channel_id
-    key = f"{proposal_type}:{target}:{facts.local_date}"
-    store = ProposalStore(db_path)
-    existing = store.get_by_idempotency_key(key)
-    if existing is not None:
-        return existing, False
 
-    content = link_items(render_message(facts, label=label), get_tracker(db_path=db_path))
-    lines = evidence_lines(facts)
-    proposal = store.create(
-        type=proposal_type,
-        payload={
-            "channel_id": facts.channel_id,
-            "target_channel": target,
-            "channel_display_name": facts.channel_name,
-            "local_date": facts.local_date,
-            "snapshot_taken_at": datetime.now(timezone.utc).isoformat(),
-            "source": "channel_record",
-            "record_date": facts.record_date,
-            "content": content,
-        },
-        original_model_output={"content": content, "lines": lines, "dropped": {}},
-        source_refs=sorted({line["reference_id"] for line in lines if line["reference_id"]}),
-        idempotency_key=key,
-    )
-    write_audit(
-        db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
-        details={"type": proposal_type, "target": target, "local_date": facts.local_date, "source": "channel_record", "record_date": facts.record_date,
-                 "sources": facts.sources},
-    )
-    return proposal, True
+    def build():
+        content = link_items(render_message(facts, label=label), get_tracker(db_path=db_path))
+        lines = evidence_lines(facts)
+        payload = {**_payload(facts.channel_id, facts.channel_name, target, facts.local_date, content, "channel_record"), "record_date": facts.record_date}
+        audit = {"source": "channel_record", "record_date": facts.record_date, "sources": facts.sources}
+        return payload, {"content": content, "lines": lines, "dropped": {}}, _references(lines), audit
+
+    return _store_once(proposal_type, target, facts.local_date, db_path=db_path, build=build)
+
+
+def propose_morning_with_tracker(
+    message: str, *, section: TrackerSection | None, facts: ChannelBriefFacts | None, channel_id: str, channel_name: str, local_date: str,
+    target_channel: str | None = None, db_path: str | Path = DEFAULT_DB_PATH,
+) -> tuple[Proposal, bool]:
+    """A morning brief made with the tracker: its tracker part, the chat part when there is one, as one message. What the model could not ground in the
+    tracker part is recorded, so such a message waits for a person like any other."""
+    target = target_channel or channel_id
+    source = "+".join(name for name, part in (("tracker", section), ("channel_record", facts)) if part is not None)
+
+    def build():
+        content = link_items(message, get_tracker(db_path=db_path))
+        lines = (section.lines if section else []) + (evidence_lines(facts) if facts else [])
+        payload = _payload(channel_id, channel_name, target, local_date, content, source)
+        audit: dict = {"source": source}
+        if facts is not None:
+            payload["record_date"] = facts.record_date
+            audit.update(record_date=facts.record_date, sources=facts.sources)
+        if section is not None:
+            audit.update(tracker=section.tracker_name, items=len(section.item_ids))
+        return payload, {"content": content, "lines": lines, "dropped": section.dropped if section else {}}, _references(lines), audit
+
+    return _store_once(BRIEF_PROPOSAL_TYPE, target, local_date, db_path=db_path, build=build)

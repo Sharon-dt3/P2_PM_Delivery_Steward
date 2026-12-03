@@ -8,6 +8,7 @@ what is built from it. The first P2 is not changed.
 | Job | First P2 | Second P2 (`--tracker-only`) |
 |---|---|---|
 | Morning brief and evening summary from the channel's chat | yes | **no**: they would be posted twice |
+| Morning brief from the tracker (`PM_MORNING_FROM_TRACKER=1`) | yes, before the chat's | yes, on its own |
 | Tracker changes | yes | yes, labelled with `PM_MESSAGE_LABEL` |
 | Gap detection (proposals) | yes | yes |
 | Weekly report (a draft, never sent) | yes | yes |

@@ -127,6 +127,20 @@ def render_message(facts: ChannelBriefFacts, *, label: str = "") -> str:
     return (format_brief_message if facts.kind == MORNING else format_summary_message)(label, facts.local_date, content)
 
 
+def render_morning_with_tracker(
+    tracker_name: str, local_date: str, *, tracker_content: str | None, tracker_missing: str = "", facts: ChannelBriefFacts | None = None,
+    chat_missing: str | None = None, label: str = "",
+) -> str:
+    """A morning brief made with the tracker: the tracker's part first, then the chat's. A part that could not be made says so in one line instead of
+    vanishing. `chat_missing` None with no `facts` means this brief has no chat part at all, so nothing is said about it."""
+    out = [f"**From {tracker_name}**", "", tracker_content if tracker_content is not None else f"Not available this morning: {tracker_missing}."]
+    if facts is not None:
+        out += ["", "**From the team chat**", "", render_content(facts)]
+    elif chat_missing is not None:
+        out += ["", "**From the team chat**", "", f"Nothing to report: {chat_missing}."]
+    return format_brief_message(label, local_date, "\n".join(out))
+
+
 def evidence_lines(facts: ChannelBriefFacts) -> list[dict]:
     """Every line the message carries, with the message it rests on, in the shape a proposal keeps (what the agent proposed, untouched)."""
     lines = [{"section": line.section, "reference_id": line.message_id, "text": line.text, "quote": line.quote} for line in facts.lines()]

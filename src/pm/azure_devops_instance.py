@@ -35,6 +35,7 @@ def fixed_settings(channel: str = DEFAULT_CHANNEL) -> dict[str, str]:
     return {
         "PM_TRACKER": "azure_devops",
         "PM_TRACKER_ONLY": "1",
+        "PM_MORNING_FROM_TRACKER": "1",
         "PM_MESSAGE_LABEL": "[Azure DevOps]",
         "PM_CHANNEL_BRIEFS": channel,
         "PM_RISK_LOG_CSV": RISK_LOG,

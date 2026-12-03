@@ -84,13 +84,24 @@ def channel_entries(channels: list[str], config_dir: str | Path = P1_CHANNEL_CON
     return entries
 
 
+def _add_brief_jobs(scheduler, entries, kind: str, **job_options) -> None:
+    add_scheduled_jobs(
+        scheduler, entries, to_spec=_spec(kind), job_fn=run_channel_brief_job,
+        job_kwargs=lambda entry: {"config": entry[0], "channel_name": entry[1], "kind": kind, **job_options},
+    )
+
+
 def add_channel_brief_jobs(scheduler, channels: list[str], *, db_path: str | Path = DEFAULT_DB_PATH, publisher=None,
-                           config_dir: str | Path = P1_CHANNEL_CONFIG_DIR):
-    """Add a morning and an evening job for each named channel to an existing scheduler. Returns [(config, display name)] for the banner."""
+                           config_dir: str | Path = P1_CHANNEL_CONFIG_DIR, morning_tracker_gateway=None):
+    """Add a morning and an evening job for each named channel to an existing scheduler. With `morning_tracker_gateway` the morning brief also carries the
+    tracker's part (pm.channelbrief.tracker_section). Returns [(config, display name)] for the banner."""
     entries = channel_entries(channels, config_dir)
     for kind in (MORNING, EVENING):
-        add_scheduled_jobs(
-            scheduler, entries, to_spec=_spec(kind), job_fn=run_channel_brief_job,
-            job_kwargs=lambda entry, kind=kind: {"config": entry[0], "channel_name": entry[1], "kind": kind, "db_path": db_path, "publisher": publisher},
-        )
+        extra = {"tracker_gateway": morning_tracker_gateway} if kind == MORNING and morning_tracker_gateway is not None else {}
+        _add_brief_jobs(scheduler, entries, kind, db_path=db_path, publisher=publisher, **extra)
     return entries
+
+
+def add_tracker_morning_jobs(scheduler, entries, gateway, *, db_path: str | Path = DEFAULT_DB_PATH, publisher=None) -> None:
+    """A morning brief from the tracker alone for each channel in `entries` (see channel_entries): no chat is read."""
+    _add_brief_jobs(scheduler, entries, MORNING, db_path=db_path, publisher=publisher, chat=False, tracker_gateway=gateway)

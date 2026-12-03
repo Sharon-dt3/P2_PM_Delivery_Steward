@@ -106,8 +106,8 @@ def test_the_flag_can_also_be_set_in_the_environment(tmp_path):
     [
         (["--tracker-only", "--print-schedule", "--channel-briefs", ""], "needs --channel-briefs"),
         (["--tracker-only", "--print-schedule", "--channel-briefs", CHANNEL, "--with-sample-project"], "cannot be used together"),
-        (["--tracker-only", "--once", "--channel-briefs", CHANNEL], "has no morning job"),
-        (["--tracker-only", "--once", "--job", "end-of-day", "--channel-briefs", CHANNEL], "has no end-of-day job"),
+        (["--tracker-only", "--once", "--channel-briefs", CHANNEL], "runs no single morning job"),
+        (["--tracker-only", "--once", "--job", "end-of-day", "--channel-briefs", CHANNEL], "runs no single end-of-day job"),
     ],
 )
 def test_a_request_that_would_schedule_something_else_is_refused(runner, tmp_path, capsys, args, reason):

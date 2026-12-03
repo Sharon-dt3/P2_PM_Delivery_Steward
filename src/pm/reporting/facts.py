@@ -169,6 +169,7 @@ class MorningBriefFacts(BaseModel):
     unreferenced_commits: list[UnreferencedCommit] = []  # commits by people that name no work item: counted as activity, but not tied to any work
     unassigned: list[UnassignedFact] = []  # open items nobody owns: they belong to no person's section, so they would otherwise appear nowhere
     automated_commit_count: int = 0  # commits by ignored automated accounts (bots): not anyone's activity, but not hidden
+    reads_commitments: bool = True  # False when no promises were read at all, so the brief does not say "Committed: none."
 
 
 def _resolve_sprint_scope(snapshot: ProjectSnapshot, as_of_date: str) -> SprintScopeFacts | None:
