@@ -25,10 +25,10 @@ from test_channel_brief import (
 from pm.adapters.risk_log import Risk
 from pm.approval import service
 from pm.approval.proposals import BRIEF_PROPOSAL_TYPE
+from pm.channelbrief import tracker_render
 from pm.channelbrief import tracker_section as section_module
 from pm.channelbrief.facts import EVENING, MORNING
 from pm.channelbrief.tracker_section import NoTrackerBrief, in_hand, tracker_snapshot
-from pm.eval.pm12_cases import ScriptedGateway
 from pm.jobs import channel_brief_job as job
 from pm.state.snapshot import build_current_snapshot
 
@@ -51,7 +51,7 @@ def _env(monkeypatch, tmp_path):
 def run(db, outcomes, p1, *, moment=MOMENT, kind=MORNING, config=None, **options):
     return job.run_channel_brief_job(
         config or make_config(), NAME, kind, moment=moment, db_path=db, outcomes_dir=outcomes.root, directory=p1, policy=service.ApprovalPolicy(),
-        tracker_gateway=options.pop("gateway", ScriptedGateway()), **options,
+        tracker=True, **options,
     )
 
 
@@ -178,18 +178,39 @@ def test_the_evening_summary_is_not_changed(seeded_db_path, outcomes, p1):
     assert result.message.startswith("End-of-day summary") and "From the sample tracker" not in result.message
 
 
-def test_a_message_with_a_line_the_model_got_wrong_waits_for_a_person(seeded_db_path, outcomes, p1):
-    class Down:
-        def generate(self, *_args, **_kwargs):
-            from spine.llm.gateway import LLMGatewayError
+def test_each_ticket_has_its_own_line_and_a_persons_name_is_said_once(seeded_db_path, outcomes, p1):
+    shown = tracker_snapshot(MOMENT, TZ, db_path=seeded_db_path)
 
-            raise LLMGatewayError("unavailable")
+    result = run(seeded_db_path, outcomes, p1)
 
-    result = run(seeded_db_path, outcomes, p1, gateway=Down())
+    lines = result.message.splitlines()
+    for item in shown.items:
+        if item.status != "done" or item.assignee_id:
+            assert sum(line.startswith(f"- {item.id}: ") for line in lines) <= 1
+    held = [item for item in shown.items if item.assignee_id and item.status in ("in_progress", "backlog", "in_review")]
+    assert held and all(any(line.startswith(f"- {item.id}: ") for line in lines) for item in held)
+    for person in shown.roster:
+        assert sum(person.display_name in line for line in lines if line.startswith("## ")) == 1
+        assert not any(person.display_name in line for line in lines if line.startswith("- "))
 
-    proposal = proposal_of(seeded_db_path, result)
-    assert "[as recorded]" in result.message
-    assert any(failures for failures in proposal.original_model_output["dropped"].values())
+
+def test_a_long_list_is_cut_and_says_how_many_more(monkeypatch, seeded_db_path, outcomes, p1):
+    monkeypatch.setattr(tracker_render, "LINES_PER_LIST", 1)
+
+    result = run(seeded_db_path, outcomes, p1)
+
+    assert "- and " in result.message and " more" in result.message
+
+
+def test_the_same_facts_make_the_same_message_and_every_line_has_its_evidence(seeded_db_path, outcomes, p1):
+    first = run(seeded_db_path, outcomes, p1)
+    proposal = proposal_of(seeded_db_path, first)
+
+    again = run(seeded_db_path, outcomes, p1, dry_run=True)
+
+    assert again.message == first.message
+    assert proposal.original_model_output["dropped"] == {} and proposal.original_model_output["lines"]
+    assert all(line["reference_id"] for line in proposal.original_model_output["lines"])
 
 
 # --- the scheduler ----------------------------------------------------------------------------------------------------------------------------

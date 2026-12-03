@@ -7,7 +7,7 @@ approves, edits or rejects it through pm.approval.service (a Teams card, the das
 through the publisher chosen by TEAMS_PUBLISHER_MODE, to a channel on P1's allowlist, logged and audited. With nothing real to report from
 (no record, a stale one, one P1 was not cleared to pass on) it proposes nothing and says why: it never falls back to anything else.
 
-A morning brief can also carry the tracker's part (`tracker_gateway` given; pm.channelbrief.tracker_section), before the chat's. Then either part alone is
+A morning brief can also carry the tracker's part (`tracker=True`; pm.channelbrief.tracker_section), before the chat's. Then either part alone is
 enough to make a brief, and the one that could not be made is said in the message. With `chat=False` there is no chat part at all: the second P2, which
 reads another tracker, leaves the chat to the first.
 """
@@ -89,7 +89,7 @@ def run_channel_brief_job(
     directory: P1Directory | None = None,
     dry_run: bool = False,
     chat: bool = True,
-    tracker_gateway=None,
+    tracker: bool = False,
 ) -> ChannelBriefResult:
     """`config` carries the channel's own timezone and working days (from P1's channel config); `kind` is "morning" or "evening".
     Idempotent: a second run for the same channel, day and kind finds the proposal the first made. `dry_run` makes the message and
@@ -112,9 +112,9 @@ def run_channel_brief_job(
                 _log_refused(db_path, config.channel_id, local_day, exc)
             record_problem = exc.reason
 
-    if kind == MORNING and tracker_gateway is not None:
+    if kind == MORNING and tracker:
         return _morning_with_tracker(
-            config, base, facts, record_problem, chat=chat, moment=resolved_moment, local_date=local_day.isoformat(), gateway=tracker_gateway,
+            config, base, facts, record_problem, chat=chat, moment=resolved_moment, local_date=local_day.isoformat(),
             db_path=db_path, publisher=publisher, policy=policy, dry_run=dry_run,
         )
     if facts is None:
@@ -136,13 +136,13 @@ def run_channel_brief_job(
 
 
 def _morning_with_tracker(
-    config, base, facts: ChannelBriefFacts | None, record_problem: str | None, *, chat: bool, moment: datetime, local_date: str, gateway,
+    config, base, facts: ChannelBriefFacts | None, record_problem: str | None, *, chat: bool, moment: datetime, local_date: str,
     db_path, publisher, policy, dry_run: bool,
 ) -> ChannelBriefResult:
     section: TrackerSection | None = None
     tracker_problem = ""
     try:
-        section = tracker_section(moment, config.timezone, gateway, db_path=db_path)
+        section = tracker_section(moment, config.timezone, db_path=db_path)
     except NoTrackerBrief as exc:
         tracker_problem = str(exc)
         logger.warning("channel_brief_no_tracker_part reason=%s cause=%s", exc, repr(exc.__cause__))

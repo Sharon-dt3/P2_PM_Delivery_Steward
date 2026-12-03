@@ -92,16 +92,16 @@ def _add_brief_jobs(scheduler, entries, kind: str, **job_options) -> None:
 
 
 def add_channel_brief_jobs(scheduler, channels: list[str], *, db_path: str | Path = DEFAULT_DB_PATH, publisher=None,
-                           config_dir: str | Path = P1_CHANNEL_CONFIG_DIR, morning_tracker_gateway=None):
-    """Add a morning and an evening job for each named channel to an existing scheduler. With `morning_tracker_gateway` the morning brief also carries the
+                           config_dir: str | Path = P1_CHANNEL_CONFIG_DIR, morning_tracker: bool = False):
+    """Add a morning and an evening job for each named channel to an existing scheduler. With `morning_tracker` the morning brief also carries the
     tracker's part (pm.channelbrief.tracker_section). Returns [(config, display name)] for the banner."""
     entries = channel_entries(channels, config_dir)
     for kind in (MORNING, EVENING):
-        extra = {"tracker_gateway": morning_tracker_gateway} if kind == MORNING and morning_tracker_gateway is not None else {}
+        extra = {"tracker": True} if kind == MORNING and morning_tracker else {}
         _add_brief_jobs(scheduler, entries, kind, db_path=db_path, publisher=publisher, **extra)
     return entries
 
 
-def add_tracker_morning_jobs(scheduler, entries, gateway, *, db_path: str | Path = DEFAULT_DB_PATH, publisher=None) -> None:
+def add_tracker_morning_jobs(scheduler, entries, *, db_path: str | Path = DEFAULT_DB_PATH, publisher=None) -> None:
     """A morning brief from the tracker alone for each channel in `entries` (see channel_entries): no chat is read."""
-    _add_brief_jobs(scheduler, entries, MORNING, db_path=db_path, publisher=publisher, chat=False, tracker_gateway=gateway)
+    _add_brief_jobs(scheduler, entries, MORNING, db_path=db_path, publisher=publisher, chat=False, tracker=True)

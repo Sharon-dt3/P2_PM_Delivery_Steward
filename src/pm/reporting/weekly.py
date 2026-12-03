@@ -5,7 +5,7 @@ Every number in the report is a difference or a count over those, so every numbe
 
   progress          every current sprint's items done, and the items of all of them by status, as of `end`; what was completed this week (done at `end`, not done at `start`)
   scope change      items that joined a current sprint AFTER PLANNING (created more than SCOPE_GRACE_DAYS after that sprint started), and which joined this week
-  top risks         open risks, high first, then the oldest
+  top risks         open risks, high first, then the oldest. With a real tracker, only those tied to one of its tickets (see counted_risks)
   decisions needed  every blocked item in every project the tracker reads, oldest first, with how long: each one needs someone to decide or unblock it. What to decide is not guessed
   velocity          completed this week against the week before, and what else changed alongside it. It says what coincided, never what caused it
   statuses          a status the tracker uses that is not in the enum is shown as UNMAPPED with the value it had, never filed under a nearby one
@@ -20,6 +20,8 @@ from datetime import date
 
 from pydantic import BaseModel
 
+from pm.adapters.risk_log import Risk
+from pm.adapters.tracker_factory import tracker_kind
 from pm.reporting.facts import SprintScopeFacts
 from pm.state.current_sprint import current_sprints
 from pm.state.moments import parse_moment
@@ -71,6 +73,7 @@ class WeeklyFacts(BaseModel):
     added_after_planning: list[ItemLine] = []
     added_this_week: list[str] = []
     top_risks: list[RiskLine] = []
+    risks_not_tied: int = 0  # open risk-log entries left out because no item of the tracker is named by them
     blocked: list[ItemLine] = []  # oldest first; detail = "since 2026-09-14, 4 days"
     blocked_days: dict[str, int] = {}
     figures: list[Figure] = []
@@ -102,6 +105,18 @@ def _done(snapshot: ProjectSnapshot) -> set[str]:
     return {i.id for i in snapshot.items if i.status == "done"}
 
 
+def counted_risks(snapshot: ProjectSnapshot) -> tuple[list[Risk], int]:
+    """(the open risks the report may list, in its order; how many open entries it leaves out). With a real tracker (PM_TRACKER is jira or
+    azure_devops) only an entry tied to one of that tracker's items is about the project being reported: the risk log also holds the seeded sample
+    project's entries and ones raised from chat, which name no item. With the sample tracker every open entry counts, as it always did."""
+    open_risks = sorted((r for r in snapshot.risks if r.status == "open"), key=lambda r: (_SEVERITY_RANK.get(r.severity, 3), r.opened_at, r.id))
+    if tracker_kind() == "mock":
+        return open_risks, 0
+    items = {item.id for item in snapshot.items}
+    tied = [r for r in open_risks if r.related_item_id in items]
+    return tied, len(open_risks) - len(tied)
+
+
 def compute_weekly_facts(end: ProjectSnapshot, start: ProjectSnapshot, previous: ProjectSnapshot) -> WeeklyFacts:
     """Everything the report says, from the three snapshots and nothing else."""
     sprints = _sprints_of(end)
@@ -128,7 +143,7 @@ def compute_weekly_facts(end: ProjectSnapshot, start: ProjectSnapshot, previous:
     in_start = {i.id for i in start.items}
     added_this_week = sorted(i.id for i in members if i.id not in in_start)
 
-    open_risks = sorted((r for r in end.risks if r.status == "open"), key=lambda r: (_SEVERITY_RANK.get(r.severity, 3), r.opened_at, r.id))
+    open_risks, risks_not_tied = counted_risks(end)
     top_risks = [RiskLine(risk_id=r.id, severity=r.severity, title=r.title, related_item_id=r.related_item_id) for r in open_risks[:TOP_RISKS]]
 
     blocked_days: dict[str, int] = {}
@@ -145,7 +160,7 @@ def compute_weekly_facts(end: ProjectSnapshot, start: ProjectSnapshot, previous:
         end_taken_at=end.taken_at, start_taken_at=start.taken_at, previous_taken_at=previous.taken_at, week_ending=today.isoformat(),
         sprint=sprint, sprints=sprints, grace_days=grace, by_status=by_status, unmapped=unmapped, completed_this_week=completed,
         completed_previous_week=completed_before, velocity_change_percent=change, added_after_planning=added_after_planning,
-        added_this_week=added_this_week, top_risks=top_risks, blocked=blocked, blocked_days=blocked_days,
+        added_this_week=added_this_week, top_risks=top_risks, risks_not_tied=risks_not_tied, blocked=blocked, blocked_days=blocked_days,
     )
     return facts.model_copy(update={"figures": figures_of(facts)})
 
@@ -163,6 +178,8 @@ def figures_of(facts: WeeklyFacts) -> list[Figure]:
                 Figure(key="added_this_week", value=len(facts.added_this_week)),
                 Figure(key="blocked", value=len(facts.blocked)), Figure(key="unmapped", value=len(facts.unmapped)),
                 Figure(key="top_risks", value=len(facts.top_risks))]
+    if facts.risks_not_tied:
+        figures.append(Figure(key="risks_not_tied", value=facts.risks_not_tied))
     if facts.velocity_change_percent is not None:
         figures.append(Figure(key="velocity_change_percent", value=abs(facts.velocity_change_percent)))
     figures += [Figure(key=f"blocked_days.{item_id}", value=days) for item_id, days in facts.blocked_days.items()]
@@ -211,7 +228,10 @@ def render_weekly_report(facts: WeeklyFacts, narrative=None) -> str:
             about = f" (item {r.related_item_id})" if r.related_item_id else ""
             out.append(f"{rank}. [{r.severity}] {r.risk_id}: {r.title}{about}")
     else:
-        out.append("- No open risk is recorded.")
+        out.append("- No open risk tied to a ticket is recorded." if facts.risks_not_tied else "- No open risk is recorded.")
+    if facts.risks_not_tied:
+        entries = "entry is" if facts.risks_not_tied == 1 else "entries are"
+        out.append(f"- Not listed: {facts.risks_not_tied} open risk-log {entries} tied to no ticket.")
 
     out += ["", "## Decisions needed from the client"]
     if facts.blocked:

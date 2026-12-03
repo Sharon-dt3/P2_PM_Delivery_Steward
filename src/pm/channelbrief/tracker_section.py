@@ -1,7 +1,7 @@
 """The tracker's part of a channel's morning brief: what the work items of the sprint running today say, and nothing else.
 
-It is the morning brief of pm.reporting (facts in code, wording by the model, every line grounded), fed with the tracker alone. P2's own database holds the
-seeded sample project's commits, promises and risks, and none of them may reach a real channel, so:
+The facts are the morning brief's own (pm.reporting.facts), fed with the tracker alone and written by code, one ticket per line (pm.channelbrief
+.tracker_render). P2's own database holds the seeded sample project's commits, promises and risks, and none of them may reach a real channel, so:
 
   read      work items, sprints and people, from the tracker PM_TRACKER names (Jira, Azure DevOps)
   not read  commits, chat messages, promises: a brief for a real channel has its own sources for those (pm.channelbrief.facts)
@@ -23,8 +23,8 @@ from zoneinfo import ZoneInfo
 
 from pm.adapters.risk_log import RiskLogMock
 from pm.adapters.tracker_factory import get_tracker, tracker_kind
+from pm.channelbrief.tracker_render import evidence_lines, render_tracker_facts
 from pm.reporting.facts import compute_morning_brief_facts
-from pm.reporting.morning_brief import generate_morning_brief
 from pm.seed.build import CHANNEL_ID
 from pm.state.snapshot import ProjectSnapshot, build_snapshot
 from pm.storage.db import DEFAULT_DB_PATH
@@ -42,8 +42,7 @@ class NoTrackerBrief(Exception):
 class TrackerSection:
     tracker_name: str
     content: str
-    lines: list[dict]  # the grounded lines, for the proposal's evidence
-    dropped: dict[str, list[dict]]  # lines the model could not ground: a message with any waits for a person
+    lines: list[dict]  # what each line rests on, for the proposal's evidence
     item_ids: tuple[str, ...]
 
 
@@ -106,7 +105,7 @@ def tracker_snapshot(moment: datetime, timezone_name: str, *, db_path: str | Pat
     return in_hand(snapshot, projects)
 
 
-def tracker_section(moment: datetime, timezone_name: str, gateway, *, db_path: str | Path = DEFAULT_DB_PATH) -> TrackerSection:
+def tracker_section(moment: datetime, timezone_name: str, *, db_path: str | Path = DEFAULT_DB_PATH) -> TrackerSection:
     """Raises NoTrackerBrief when there is nothing to report or the tracker cannot be read."""
     name = tracker_name()
     try:
@@ -116,11 +115,5 @@ def tracker_section(moment: datetime, timezone_name: str, gateway, *, db_path: s
     except Exception as exc:  # the reason goes to the log through the chained exception, never into a channel
         raise NoTrackerBrief(f"{name} could not be read") from exc
 
-    facts = compute_morning_brief_facts(snapshot).model_copy(update={"reads_commitments": False})
-    brief = generate_morning_brief(facts, gateway)
-    lines = [
-        {"section": f"tracker:{section}", "reference_id": line.message_id, "text": line.text, "quote": line.quote}
-        for section, grounded in brief.sections.items()
-        for line in grounded
-    ]
-    return TrackerSection(name, brief.content, lines, brief.dropped, tuple(item.id for item in snapshot.items))
+    facts = compute_morning_brief_facts(snapshot)
+    return TrackerSection(name, render_tracker_facts(facts), evidence_lines(facts), tuple(item.id for item in snapshot.items))

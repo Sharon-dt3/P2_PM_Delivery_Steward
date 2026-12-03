@@ -17,7 +17,7 @@ from datetime import date
 from zoneinfo import ZoneInfo
 
 from pm import item_keys
-from pm.reporting.weekly import _SEVERITY_RANK, TOP_RISKS, WeeklyFacts, grace_days
+from pm.reporting.weekly import TOP_RISKS, WeeklyFacts, counted_risks, grace_days
 from pm.state.current_sprint import current_sprints
 from pm.state.moments import parse_moment
 from pm.state.snapshot import UNMAPPED, ProjectSnapshot
@@ -69,8 +69,10 @@ def recompute_figures(end: ProjectSnapshot, start: ProjectSnapshot, previous: Pr
         if item.blocked_since:
             figures[f"blocked_days.{item.id}"] = (today - date.fromisoformat(item.blocked_since[:10])).days
     figures["unmapped"] = len([item for item in end.items if item.status == UNMAPPED])
-    open_risks = [risk for risk in end.risks if risk.status == "open"]
+    open_risks, left_out = counted_risks(end)
     figures["top_risks"] = min(len(open_risks), TOP_RISKS)
+    if left_out:
+        figures["risks_not_tied"] = left_out
     return figures
 
 
@@ -87,7 +89,7 @@ def check_report(facts: WeeklyFacts, text: str, end: ProjectSnapshot, start: Pro
             problems.append(f"{key}: the report states {stated[key]} but the snapshots give {fresh[key]}")
 
     # the top risks are in the order and at the severity the snapshots hold
-    open_risks = sorted((r for r in end.risks if r.status == "open"), key=lambda r: (_SEVERITY_RANK.get(r.severity, 3), r.opened_at, r.id))
+    open_risks, _ = counted_risks(end)
     if [r.risk_id for r in facts.top_risks] != [r.id for r in open_risks[:TOP_RISKS]]:
         problems.append("the top risks are not the open risks in severity order")
 

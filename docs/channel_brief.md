@@ -23,10 +23,10 @@ DevOps**), followed by **From the team chat**. The evening summary is unchanged.
 
 | | |
 |---|---|
-| What | the project morning brief (what each person delivered, has pending and has blocked; open items nobody owns; the sprint's progress) from the tracker `PM_TRACKER` names |
+| What | the sprint's progress; what each person has blocked, delivered and pending; open items nobody owns; open risks on those items. From the tracker `PM_TRACKER` names |
 | Which items | those of the sprint(s) running that day, plus anything blocked in the same projects. `PM_MORNING_BRIEF_PROJECTS` narrows it |
 | Not read | commits, chat messages, promises: P2's own database holds the seeded sample ones. A risk is shown only when it is about an item shown |
-| Wording | by the model, each line grounded in a recorded fact; a message with a line that could not be grounded waits for a person |
+| Wording | by code, no model: one ticket per line (its key and title) under the person who holds it; a list longer than 30 is cut and says how many more |
 | A part that cannot be made | the message says so in one line and still carries the other part. No error text is ever posted. With neither, nothing is proposed |
 | Approval | the same proposal type and rule as any morning brief: **on a channel where a person has already approved a message, it is auto-approved** |
 

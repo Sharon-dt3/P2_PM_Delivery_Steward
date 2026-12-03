@@ -16,7 +16,7 @@ same arithmetic) follow P1's roll-up.
 |---|---|
 | Progress against sprint scope | **every** sprint under way on the report's day (the one with the most items first): done of total for each, and the items of all of them by status; what finished this week (done at `end`, not done at `start`), across every project |
 | Scope change | items created **more than `PM_SCOPE_GRACE_DAYS` (default 2) days after their own sprint started** ("added after planning"), and the items that joined a current sprint this week |
-| Top risks | open risks in the `end` snapshot, high first, then the oldest; at most five |
+| Top risks | open risks in the `end` snapshot, high first, then the oldest; at most five. With a real tracker (`PM_TRACKER=jira` or `azure_devops`) only entries tied to one of its items are listed, and the report says how many open entries it left out |
 | Decisions needed from the client | blocked items, oldest first, with how long each has been blocked. What to decide is not guessed |
 | Velocity | completed this week against the week before (the `start` and `previous` snapshots), as a percentage, or no percentage when the week before completed nothing. It lists what changed in the same week and says it does not say why |
 | Statuses | a status the tracker uses that is not in the enum is shown as `UNMAPPED` with its raw value; it is counted nowhere else |
@@ -83,7 +83,7 @@ all logs why (`weekly_report_failed`) and never takes the scheduler down. One re
     uv run python scripts/run_scheduler.py --once --job weekly --at 2026-09-18T18:00 --db /tmp/scratch.db --weekly-gateway scripted
 
 What the report says depends on the project it reads: on the seeded sample project (Sprint 13 ended on 20 September) a report for a later date says "No sprint on file
-covers this date". The risks section reads the shared risk log, so it shows real risks.
+covers this date". The risks section reads the shared risk log, which also holds sample entries and ones raised from chat that name no item; with a real tracker those are left out and counted. Verifying a stored report applies the rule of the tracker set when you verify it.
 
 ## Several projects at once
 

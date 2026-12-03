@@ -530,8 +530,6 @@ def _render_brief(facts: MorningBriefFacts, sections: dict[str, list[FactualLine
             ("Pending", "pending", pending_refs),
             ("Blocked", "blocked", blocked_refs),
         ):
-            if section_key == "committed" and not facts.reads_commitments:
-                continue
             lines: list[str] = []
             for ref in refs:
                 grounded = texts_by_section_ref.get((section_key, ref))

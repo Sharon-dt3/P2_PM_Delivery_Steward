@@ -288,13 +288,12 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
 
     sample = args.with_sample_project or not channels
     scheduler = build_scheduler([config] if sample else [], _gateway(args.gateway), db_path=args.db)
-    morning_gateway = _gateway(args.gateway) if args.tracker_morning and channels else None
     if args.tracker_only:
         entries = channel_entries(channels)
-        if morning_gateway is not None:
-            add_tracker_morning_jobs(scheduler, entries, morning_gateway, db_path=args.db)
+        if args.tracker_morning:
+            add_tracker_morning_jobs(scheduler, entries, db_path=args.db)
     else:
-        entries = add_channel_brief_jobs(scheduler, channels, db_path=args.db, morning_tracker_gateway=morning_gateway) if channels else []
+        entries = add_channel_brief_jobs(scheduler, channels, db_path=args.db, morning_tracker=args.tracker_morning) if channels else []
     if args.tracker_morning and not channels:
         print("--tracker-morning needs --channel-briefs: it goes into the briefs of those channels. Nothing was scheduled for it.")
     delta_entries = tracker_delta.add_tracker_delta_jobs(scheduler, entries, _gateway(args.gateway), db_path=args.db) if args.tracker_delta and entries else []
