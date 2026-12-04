@@ -26,8 +26,14 @@ nothing written to the tracker.
 - **Blocked again later:** an entry that is no longer open, and was about a block that has since ended, does not cover the new block, so a new entry is
   proposed (and says which earlier entry there was). An entry closed while its block goes on still covers it. This uses the age threshold's own plan, so
   it applies where a threshold is configured, as it is live.
-- It reads the risk log itself, so an entry already closed there by hand is not asked about. Editing the file by hand does **not** update the database's copy,
-  which the briefs and the weekly report read; that copy follows only a write made by approving (or the lead's sync, when it is on).
+- It reads the risk log itself, so an entry already closed there by hand is not asked about.
+
+## Editing the risk log by hand
+
+The CSV is the record; the briefs, the weekly report and this job read the database's copy of it. The copy follows a write made by approving, and is
+brought level with the file before each channel brief, weekly report and gap-detection run, so a hand edit is in the next one. Only the configured
+database is refreshed. A file with a mistake in it (a status other than `open`, `mitigated` or `closed`, a date not like 2026-09-20, a changed column)
+changes nothing: the copy stays as it was, the scheduler's log says what is wrong, and the gap-detection run is recorded as failed until it is mended.
 
 ## What counts as already covered
 

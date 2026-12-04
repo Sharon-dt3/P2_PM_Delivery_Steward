@@ -50,6 +50,7 @@ from pm.channelbrief.tracker_section import (
 )
 from pm.jobs.proposal_flow import propose_for_approval
 from pm.mirror.hook import mirrored
+from pm.risklog.runtime import follow_the_log
 from pm.scheduling.config import ProjectScheduleConfig
 from pm.storage.db import DEFAULT_DB_PATH
 
@@ -102,6 +103,8 @@ def run_channel_brief_job(
 
     if not is_working_day(local_day, config):
         return ChannelBriefResult(**base, status=SKIPPED_NON_WORKING_DAY, detail=f"{local_day} is not a working day for {channel_name}")
+    if not dry_run:
+        follow_the_log(db_path)  # both parts of the message read the database's copy of the risk log
     facts, record_problem = None, ""
     try:
         facts = compute_channel_brief_facts(

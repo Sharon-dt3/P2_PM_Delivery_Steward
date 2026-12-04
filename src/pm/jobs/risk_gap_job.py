@@ -9,6 +9,7 @@ The same work `scripts/detect_risks.py` does by hand, run once a day for the pro
     channel record is not proposed a second time;
   - a blocker a person already rejected is not proposed again unless its material facts changed; one still awaiting a decision is not piled on;
   - the result is only ever PROPOSALS. Nothing is written to the risk log, and a risk-log proposal is never auto-approved: a person approves or rejects each card;
+  - the database's copy of the risk log is first brought level with the file (pm.risklog.runtime), so an edit made there by hand counts;
   - closing is checked first and on its own (pm.risk.closing), reading the log itself, so a failure in one half does not lose the other.
 
 The evaluation state is read now and not stored.
@@ -32,6 +33,7 @@ from pm.risk.promotion import plan_promotion
 from pm.risk.promotion_config import PromotionConfigError, load_promotion_policy
 from pm.risk.proposals import detect_and_propose
 from pm.risklog.csv_store import CsvRiskLog
+from pm.risklog.runtime import follow_the_log
 from pm.scheduling.config import ProjectScheduleConfig
 from pm.state.snapshot import build_current_snapshot
 from pm.storage.db import DEFAULT_DB_PATH
@@ -110,6 +112,7 @@ def run_risk_gap_job(
     local_day = resolved.astimezone(ZoneInfo(config.timezone)).date()
     if not is_working_day(local_day, config):
         return RiskGapResult(SKIPPED_NON_WORKING_DAY, f"{local_day} is not a working day for this project")
+    follow_the_log(db_path)  # an edit made in the risk log file by hand
     try:
         snapshot = build_current_snapshot(db_path=db_path, taken_at=resolved.isoformat(), tz_name=config.timezone)
     except Exception as exc:  # noqa: BLE001 - a failed run must not take the scheduler down; it is tried again at the next start

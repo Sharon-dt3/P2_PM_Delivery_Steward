@@ -15,6 +15,7 @@ from pm.approval.proposals import propose_weekly_report
 from pm.reporting.weekly import WeeklyFacts, compute_weekly_facts, render_weekly_report
 from pm.reporting.weekly_check import check_report
 from pm.reporting.weekly_narrative import Narrative, generate_narrative
+from pm.risklog.runtime import follow_the_log
 from pm.state.snapshot import ProjectSnapshot, build_current_snapshot
 from pm.state.store import DuplicateSnapshotError, read_snapshot, save_snapshot
 from pm.storage.db import DEFAULT_DB_PATH
@@ -47,6 +48,7 @@ def run_weekly_report_job(
 ) -> WeeklyReport:
     """`gateway` is the model that writes the narrative; with None there is no narrative and the report is the quantities alone."""
     now = moment or datetime.now(timezone.utc)
+    follow_the_log(db_path)  # an edit made in the risk log file by hand
     end, start, previous = (_stored(now - n * WEEK, db_path, timezone_name) for n in (0, 1, 2))
     facts = compute_weekly_facts(end, start, previous)
     narrative = generate_narrative(facts, gateway) if gateway is not None else Narrative()

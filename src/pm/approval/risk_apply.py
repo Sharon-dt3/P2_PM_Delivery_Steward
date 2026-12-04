@@ -24,7 +24,7 @@ What is decided, and by whom:
 
 A proposal that cannot be written as it stands is refused BEFORE it is approved, so nothing is left approved-but-not-applied.
 
-Two copies of the log exist: the CSV (system of record) and the runtime copy in the database, which detection and the batch planner
+Two copies of the log exist (see pm.risklog.runtime): the CSV (system of record) and the runtime copy in the database, which detection and the batch planner
 read. Writing the CSV is the gated, fallible step; the runtime copy is then replaced from the CSV the way the sync does it (replace,
 never append), so the same blocker is not proposed again tomorrow. If that refresh fails the write still stands and the audit says the
 runtime copy is stale: the next sync or seed brings it level.
@@ -43,6 +43,9 @@ from pm.adapters.tracker import ItemNotFoundError
 from pm.channel.batches import CHANNEL_RISK_PROPOSAL_TYPE
 from pm.risk.proposals import RISK_PROPOSAL_TYPE
 from pm.risklog.csv_store import SEVERITIES, validate_risks
+from pm.risklog.runtime import (
+    refresh_runtime_copy,  # noqa: F401 - what a write is followed by; offered here to the service
+)
 
 logger = logging.getLogger("pm.approval.risk_apply")
 RISK_WRITE_TYPES = frozenset({RISK_PROPOSAL_TYPE, CHANNEL_RISK_PROPOSAL_TYPE})
@@ -167,19 +170,6 @@ def _owner_evidence(proposal: Proposal, entry: Risk) -> str:
     if proposal.type == RISK_PROPOSAL_TYPE:
         return (proposal.payload.get("suggested_owner") or {}).get("evidence", "")
     return f"assignee of {entry.related_item_id} in the tracker"
-
-
-def refresh_runtime_copy(risk_log: RiskLogStore, db_path) -> str:
-    """Make the database's copy of the risk log the log just written. Returns "refreshed", or "stale: why" (never raises)."""
-    from pm.risklog.csv_store import CsvRiskLog
-    from pm.risklog.sync import RiskLogSync
-
-    try:
-        RiskLogSync(CsvRiskLog(), None, db_path=db_path)._refresh_runtime(risk_log.list_risks())
-    except Exception as exc:  # noqa: BLE001 - the write already happened; the copy is derived and the next sync or seed rebuilds it
-        logger.warning("risk log runtime copy not refreshed: %s: %s", type(exc).__name__, exc)
-        return f"stale: {type(exc).__name__}: {exc}"[:200]
-    return "refreshed"
 
 
 def sync_lead_store(db_path) -> str:
