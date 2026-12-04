@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import BaseModel
-from spine.approval.proposals import ProposalStore
+from spine.approval.proposals import APPLIED, ProposalStore
 from spine.grounding.kernel import FactualLine, ground_with_retry
 from spine.llm.gateway import LLMGatewayError
 from spine.llm.structured import generate_structured
@@ -138,7 +138,7 @@ def _ask_model(gap: BlockerGap, gateway, prompt, *, kinds_wanted=("description",
 
 
 def _readable(gap: BlockerGap, description: str, impact: str, change: dict | None = None,
-              promotion: dict | None = None) -> str:
+              promotion: dict | None = None, earlier_entries: tuple[str, ...] = ()) -> str:
     owner = gap.owner
     owner_line = (
         f"{owner.name} ({owner.id}) - {owner.evidence}" if owner else "none - no owner is evidenced in the tracker"
@@ -156,6 +156,7 @@ def _readable(gap: BlockerGap, description: str, impact: str, change: dict | Non
         )
         + f"Suggested owner: {owner_line}\n"
         + (f"{change['text']}\n" if change else "")
+        + (f"Blocked again: {', '.join(earlier_entries)} was about an earlier block and is no longer open.\n" if earlier_entries else "")
         + f"Evidence: {gap.evidence_text()}"
     )
 
@@ -222,12 +223,14 @@ def detect_and_propose(
     proposal was rejected is proposed again only if its material facts changed, and the
     new proposal states the change."""
     candidates: dict[str, PromotionCandidate] = {}
+    again: dict[str, tuple[str, ...]] = {}
     if promotion is None:
         gaps = find_gaps(snapshot)
     else:
         plan = plan_promotion(snapshot, promotion, db_path=db_path)
         snapshot = plan.snapshot  # blocked_since rebuilt from the transitions
         candidates = {c.gap.item_id: c for c in plan.eligible}
+        again = plan.blocked_again
         gaps = [c.gap for c in plan.eligible]
     if not gaps:
         return []
@@ -237,7 +240,10 @@ def detect_and_propose(
     results = []
     model_down: str | None = None  # set once the gateway itself has failed: the other blockers are then not tried (one outage, one round of retries)
     for gap in gaps:
-        recalled = memory.recall(gap, _earlier_proposals(store, gap.item_id))
+        earlier = _earlier_proposals(store, gap.item_id)
+        if gap.item_id in again:  # the proposal that was written belongs to the block that ended: it does not stand in for this one
+            earlier = [p for p in earlier if p.status != APPLIED]
+        recalled = memory.recall(gap, earlier)
         if recalled.state not in (memory.NEW, memory.CHANGED_SINCE_REJECTION):
             held = recalled.proposal
             results.append(RiskProposalResult(gap.item_id, held.id, False, held.payload.get("prose_source", {}), recalled.state))
@@ -293,7 +299,7 @@ def detect_and_propose(
                 "change": change,
                 **({"mitigation": promoted["mitigation"], "age": promoted["age"],
                     "promotion": {"threshold_days": promotion.threshold_days, "source": promotion.source}} if promoted else {}),
-                "content": _readable(gap, description, impact, change, promoted),
+                "content": _readable(gap, description, impact, change, promoted, again.get(gap.item_id, ())),
                 "local_date": gap.as_of,
                 "channel_id": target,
                 "target_channel": target,

@@ -7,7 +7,7 @@ acting from the platform's authenticated identity (Copilot Studio's own user
 context) and never from the submitted data, then calls the same service
 functions as the command line -- enforcement stays in pm.approval.service.
 
-Three kinds of card: a message (a brief, a summary, a reminder: edit box, Approve, Reject), a risk-log
+The kinds of card include: a message (a brief, a summary, a reminder: edit box, Approve, Reject), a risk-log
 proposal (a severity picker, Approve, Reject: approving writes it to the risk log) and a tracker batch
 (Approve, Reject: approving creates the items and adds the comments in the tracker). See docs/copilot_studio/ for the contract.
 """
@@ -116,6 +116,28 @@ def pending_risk_card(pending: PendingApproval) -> dict:
     )
 
 
+def pending_close_card(pending: PendingApproval) -> dict:
+    """The card for closing a risk-log entry whose item is no longer blocked: the question, then Approve (marks it closed) and Reject (it stays
+    open). No edit box and no severity: nothing else about the entry changes."""
+    return _card(
+        [
+            _text(pending.summary, size="Large", weight="Bolder"),
+            _text(pending.content, fontType="Monospace"),
+            _text("Approving marks the entry closed in the risk log; rejecting keeps it open. Nothing is written to the tracker.", isSubtle=True),
+        ],
+        [
+            {
+                "type": "Action.Submit", "title": "Approve", "style": "positive", "associatedInputs": "none",
+                "data": {"action": "approve", "proposal_id": pending.proposal_id},
+            },
+            {
+                "type": "Action.Submit", "title": "Reject", "style": "destructive", "associatedInputs": "none",
+                "data": {"action": "reject", "proposal_id": pending.proposal_id},
+            },
+        ],
+    )
+
+
 def pending_report_card(pending: PendingApproval) -> dict:
     """The card for a weekly status report: the whole report, then Approve (saves it as the final version: the agent never sends it, so you send it
     yourself) and Reject. No edit box: a figure changed by hand would no longer recompute from the snapshots."""
@@ -184,13 +206,18 @@ def decision_card(trail: AuditTrail) -> dict:
     what was applied."""
     verb = {"rejected": "Rejected"}.get(trail.status, "Approved")
     writes_risk_log = trail.type in service.RISK_WRITE_TYPES
+    closes_risk = trail.type in service.RISK_CLOSE_TYPES
     writes_tracker = trail.type in service.TRACKER_WRITE_TYPES
     saves_report = trail.type in service.REPORT_WRITE_TYPES
     label = {EOD_PROPOSAL_TYPE: "End-of-day summary", NUDGE_PROPOSAL_TYPE: "Reminder", ESCALATION_PROPOSAL_TYPE: "Escalation"}.get(
-        trail.type, "Weekly report" if saves_report else "Tracker changes" if writes_tracker else "Risk-log proposal" if writes_risk_log else "Morning brief"
+        trail.type,
+        "Weekly report" if saves_report else "Tracker changes" if writes_tracker else "Risk-log proposal" if writes_risk_log
+        else "Risk closing" if closes_risk else "Morning brief",
     )
     if saves_report:
         outcome = {"title": "Saved as the final report (not sent)", "value": trail.sent["target"] if trail.sent else "not saved"}
+    elif closes_risk:
+        outcome = {"title": "Closed in the risk log", "value": trail.sent["target"] if trail.sent else "not closed"}
     elif writes_tracker:
         outcome = {"title": "Written to the tracker", "value": trail.sent["target"] if trail.sent else "not written"}
     elif writes_risk_log:
@@ -264,6 +291,8 @@ def _card_for(pending: PendingApproval) -> dict:
         return pending_brief_card(pending)
     if pending.type in service.RISK_WRITE_TYPES:
         return pending_risk_card(pending)
+    if pending.type in service.RISK_CLOSE_TYPES:
+        return pending_close_card(pending)
     if pending.type in service.TRACKER_WRITE_TYPES:
         return pending_tracker_card(pending)
     if pending.type in service.REPORT_WRITE_TYPES:

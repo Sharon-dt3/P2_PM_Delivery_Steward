@@ -12,9 +12,26 @@ Once a day, propose a risk-log entry for each blocker that has none and has been
 | Memory | A blocker a person rejected is not proposed again unless its material facts changed. One still awaiting a decision is not piled on. |
 | Catch-up | A missed run is made up at the next scheduler start; it only proposes, so a late run needs no hold. |
 
+## Closing an entry whose item is no longer blocked
+
+The same daily job asks about closing, before it looks for gaps. One proposal per **open** entry whose item has left `blocked` since the entry was opened and is
+not blocked now. It is written by code (no model), shows the date the item left `blocked` and its status now, and takes **Approve** (the entry becomes
+`closed`; it stays in the log and leaves the briefs and the weekly report) or **Reject** (it stays open). No severity, no edit box, never auto-approved,
+nothing written to the tracker.
+
+- **Not asked about:** an entry with no item; one whose item has not left `blocked` since the entry was opened (a risk about something else); an item that is
+  gone from the tracker or whose status P2 does not recognise.
+- **Checked again at approval:** refused, and left waiting, if the item is blocked again, the entry is no longer open, or the tracker cannot be read.
+- **Memory:** asked once each time the item leaves `blocked`. A rejected question comes back only if the item is blocked and unblocked again.
+- **Blocked again later:** an entry that is no longer open, and was about a block that has since ended, does not cover the new block, so a new entry is
+  proposed (and says which earlier entry there was). An entry closed while its block goes on still covers it. This uses the age threshold's own plan, so
+  it applies where a threshold is configured, as it is live.
+- It reads the risk log itself, so an entry already closed there by hand is not asked about. Editing the file by hand does **not** update the database's copy,
+  which the briefs and the weekly report read; that copy follows only a write made by approving (or the lead's sync, when it is on).
+
 ## What counts as already covered
 
-A blocker is covered by a risk-log entry, in any status, that
+A blocker is covered by a risk-log entry, in any status (except as just described for a blocker that came back), that
 
 1. **names the item** (`related_item_id`), or
 2. **cites the exact message the item was created from.** Entries made from a channel record carry no item link, but they say which message they came from

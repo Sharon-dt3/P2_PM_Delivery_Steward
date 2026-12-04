@@ -44,7 +44,7 @@ from pm.adapters.risk_log import RiskLogStore
 from pm.adapters.teams import get_teams_publisher
 from pm.adapters.tracker import Tracker
 from pm.adapters.tracker_factory import get_tracker
-from pm.approval import report_apply, risk_apply, tracker_apply
+from pm.approval import report_apply, risk_apply, risk_close_apply, tracker_apply
 from pm.approval.audit import AGENT, AUTO_APPROVER, write_audit
 from pm.approval.proposals import (
     BRIEF_PROPOSAL_TYPE,
@@ -58,19 +58,21 @@ from pm.channel.batches import CHANNEL_RISK_PROPOSAL_TYPE, CHANNEL_TRACKER_PROPO
 from pm.commitments import delivery
 from pm.mirror.hook import mirrored
 from pm.reporting.morning_brief import _AS_RECORDED
+from pm.risk.closing import RISK_CLOSE_PROPOSAL_TYPE
 from pm.risk.proposals import RISK_PROPOSAL_TYPE
 from pm.risklog.csv_store import CsvRiskLog
 from pm.scheduling.config import P1_CHANNEL_CONFIG_DIR
 from pm.storage.db import DEFAULT_DB_PATH
 
 # What this service can carry out. A message is posted or sent (a brief, an end-of-day summary, a reminder, an escalation); a risk-log
-# proposal is written to the risk log (pm.approval.risk_apply); a batch of tracker changes is written to the tracker
-# (pm.approval.tracker_apply). Anything else has nothing to execute, so approving it is refused up front rather than left half-approved.
+# proposal is written to the risk log (pm.approval.risk_apply), and a closing proposal marks one entry there closed (pm.approval.risk_close_apply);
+# a batch of tracker changes is written to the tracker (pm.approval.tracker_apply). Anything else has nothing to execute, so approving it is refused up front rather than left half-approved.
 MESSAGE_TYPES = frozenset({BRIEF_PROPOSAL_TYPE, EOD_PROPOSAL_TYPE}) | DIRECT_MESSAGE_TYPES
 RISK_WRITE_TYPES = risk_apply.RISK_WRITE_TYPES
+RISK_CLOSE_TYPES = risk_close_apply.RISK_CLOSE_TYPES  # marks an entry closed: no severity, nothing sent
 TRACKER_WRITE_TYPES = tracker_apply.TRACKER_WRITE_TYPES
 REPORT_WRITE_TYPES = report_apply.REPORT_WRITE_TYPES  # a weekly report: approving SAVES the final version, nothing is sent
-EXECUTABLE_TYPES = MESSAGE_TYPES | RISK_WRITE_TYPES | TRACKER_WRITE_TYPES | REPORT_WRITE_TYPES
+EXECUTABLE_TYPES = MESSAGE_TYPES | RISK_WRITE_TYPES | RISK_CLOSE_TYPES | TRACKER_WRITE_TYPES | REPORT_WRITE_TYPES
 CHANNEL_BATCH_TYPES = frozenset({CHANNEL_TRACKER_PROPOSAL_TYPE, CHANNEL_RISK_PROPOSAL_TYPE})  # PM-26: batches from P1's outcome record
 
 SENT = "sent"
@@ -193,6 +195,8 @@ def _summarize(proposal: Proposal) -> PendingApproval:
         summary = f"Weekly status report, week ending {date} (a draft: it is never sent)"
     if proposal.type == RISK_PROPOSAL_TYPE:
         summary = f"Proposed risk log entry for {payload.get('item_id', '?')} ({payload.get('blocker_ref', '?')})"
+    if proposal.type == RISK_CLOSE_PROPOSAL_TYPE:
+        summary = f"Close {payload.get('risk_id', '?')}? {payload.get('item_id', '?')} is no longer blocked"
     return PendingApproval(
         proposal_id=proposal.id, type=proposal.type, target_channel=target, local_date=date,
         created_at=proposal.created_at, summary=summary, content=payload.get("content", ""),
@@ -266,6 +270,8 @@ def approve_and_send(
         return _approve_risk_entries(
             proposal, approver=approver, edited_content=edited_content, severity=severity, risk_log=risk_log, store=store, db_path=db_path,
         )
+    if proposal.type in RISK_CLOSE_TYPES:  # changes one entry of the risk log, posts nothing; a severity means nothing here and is ignored
+        return _approve_risk_close(proposal, approver=approver, edited_content=edited_content, risk_log=risk_log, tracker=tracker, store=store, db_path=db_path)
     if proposal.type in TRACKER_WRITE_TYPES:  # writes to the tracker, posts nothing; a severity means nothing here and is ignored
         return _approve_tracker_changes(proposal, approver=approver, edited_content=edited_content, tracker=tracker, store=store, db_path=db_path)
     if proposal.type in REPORT_WRITE_TYPES:  # saves the report as the final version, posts nothing
@@ -332,6 +338,26 @@ def _approve_risk_entries(
     write_audit(db_path, actor=approver, action="proposal.approved", proposal_id=pid,
                 details={"edited": False, "severity": chosen, "severity_source": source})
     return _execute(pid, actor=approver, publisher=None, policy=None, store=store, db_path=db_path, risk_log=risk_log)
+
+
+def _approve_risk_close(
+    proposal: Proposal, *, approver: str, edited_content: str | None, risk_log: RiskLogStore | None, tracker: Tracker | None, store: ProposalStore, db_path,
+) -> ActionResult:
+    """Approve a closing proposal: check the entry can still be closed BEFORE approving, record the approval, then write. A refusal is audited and
+    leaves the proposal pending."""
+    pid = proposal.id
+    if edited_content and _normalise(edited_content) and _normalise(edited_content) != _normalise(proposal.payload.get("content", "")):
+        return _deny(db_path, approver, pid, "approve", "a closing proposal cannot be edited here: approve it as proposed, or reject it")
+    try:
+        risk_close_apply.plan_close(proposal, risk_log=risk_log or CsvRiskLog(), tracker=tracker or get_tracker(db_path=db_path))
+    except risk_close_apply.RiskCloseRefused as exc:
+        return _deny(db_path, approver, pid, "approve", str(exc))
+    try:
+        store.approve(pid, approver_id=approver)
+    except IllegalTransitionError as exc:
+        return ActionResult(pid, REFUSED, str(exc))
+    write_audit(db_path, actor=approver, action="proposal.approved", proposal_id=pid, details={"edited": False})
+    return _execute(pid, actor=approver, publisher=None, policy=None, store=store, db_path=db_path, risk_log=risk_log, tracker=tracker)
 
 
 def _approve_tracker_changes(
@@ -430,7 +456,7 @@ def send_approved(
         wanted = store.get(proposal_id)
     except ProposalNotFoundError:
         wanted = None
-    if wanted is not None and wanted.type in RISK_WRITE_TYPES | TRACKER_WRITE_TYPES | REPORT_WRITE_TYPES:  # a retry of a write posts nothing
+    if wanted is not None and wanted.type in RISK_WRITE_TYPES | RISK_CLOSE_TYPES | TRACKER_WRITE_TYPES | REPORT_WRITE_TYPES:  # a retry of a write posts nothing
         return _execute(proposal_id, actor=AGENT, publisher=None, policy=policy, store=store, db_path=db_path, risk_log=risk_log, tracker=tracker)
     try:
         publisher = publisher if publisher is not None else get_teams_publisher()
@@ -496,13 +522,44 @@ def _execute_risk_write(proposal: Proposal, *, actor: str, store: ProposalStore,
                  "skipped": list(plan.skipped), "owners": list(plan.owners), "runtime_copy": runtime, "lead_store": lead},
     )
     skipped = f" ({len(plan.skipped)} already covered, not written)" if plan.skipped else ""
-    if lead == "off" or lead == "skipped":
-        where = ""
-    elif lead in risk_apply.LEAD_LEVEL:
-        where = "; the lead's table is up to date"
-    else:
-        where = f"; the lead's table is NOT up to date yet ({lead}): the next sync brings it level"
-    return ActionResult(proposal.id, APPLIED_OUTCOME, f"wrote {', '.join(ids)} to the risk log{skipped}{where}")
+    return ActionResult(proposal.id, APPLIED_OUTCOME, f"wrote {', '.join(ids)} to the risk log{skipped}{_lead_note(lead)}")
+
+
+def _lead_note(lead: str) -> str:
+    """What to add about the lead's table after a risk-log write: nothing when the sync is off."""
+    if lead in ("off", "skipped"):
+        return ""
+    if lead in risk_apply.LEAD_LEVEL:
+        return "; the lead's table is up to date"
+    return f"; the lead's table is NOT up to date yet ({lead}): the next sync brings it level"
+
+
+def _execute_risk_close(
+    proposal: Proposal, *, actor: str, store: ProposalStore, db_path, risk_log: RiskLogStore | None, tracker: Tracker | None,
+) -> ActionResult:
+    """Mark the entry of an approved closing proposal closed, through the same gate as a send. Checked again here, so a retry after a failed write
+    sees the log and the tracker as they are now."""
+    risk_log = risk_log or CsvRiskLog()
+    try:
+        plan = risk_close_apply.plan_close(proposal, risk_log=risk_log, tracker=tracker or get_tracker(db_path=db_path))
+    except risk_close_apply.RiskCloseRefused as exc:
+        write_audit(db_path, actor=actor, action="proposal.send_refused", proposal_id=proposal.id, details={"reason": str(exc)})
+        return ActionResult(proposal.id, REFUSED, str(exc))
+    risk_id = plan.entry.id
+    try:
+        guarded_send(proposal.id, action_type="risk_log_close", target=risk_id, send_fn=lambda: risk_log.update_risk(risk_id, plan.entry),
+                     store=store, db_path=db_path)
+    except WriteRefusedError as exc:
+        return ActionResult(proposal.id, REFUSED, str(exc))
+    except Exception as exc:  # noqa: BLE001 - guarded_send already logged send_failed; report, never raise
+        write_audit(db_path, actor=actor, action="proposal.send_failed", proposal_id=proposal.id,
+                    details={"error": f"{type(exc).__name__}: {exc}"[:300]})
+        return ActionResult(proposal.id, SEND_FAILED, f"{type(exc).__name__}: {exc}")
+    runtime = risk_apply.refresh_runtime_copy(risk_log, db_path)
+    lead = risk_apply.sync_lead_store(db_path)
+    write_audit(db_path, actor=actor, action="proposal.applied", proposal_id=proposal.id,
+                details={"target": "risk_log", "closed": [risk_id], "runtime_copy": runtime, "lead_store": lead})
+    return ActionResult(proposal.id, APPLIED_OUTCOME, f"closed {risk_id} in the risk log{_lead_note(lead)}")
 
 
 def _execute_tracker_write(proposal: Proposal, *, actor: str, store: ProposalStore, db_path, tracker: Tracker | None) -> ActionResult:
@@ -566,6 +623,8 @@ def _execute(
         return ActionResult(proposal_id, REFUSED, f"no proposal with id {proposal_id!r}")
     if proposal.type in RISK_WRITE_TYPES:
         return _execute_risk_write(proposal, actor=actor, store=store, db_path=db_path, risk_log=risk_log)
+    if proposal.type in RISK_CLOSE_TYPES:
+        return _execute_risk_close(proposal, actor=actor, store=store, db_path=db_path, risk_log=risk_log, tracker=tracker)
     if proposal.type in TRACKER_WRITE_TYPES:
         return _execute_tracker_write(proposal, actor=actor, store=store, db_path=db_path, tracker=tracker)
     if proposal.type in REPORT_WRITE_TYPES:

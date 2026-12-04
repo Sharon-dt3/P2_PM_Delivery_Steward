@@ -18,11 +18,16 @@ from p1.adapters.teams_publisher_mock import LogPublisher
 from spine.approval.proposals import APPLIED, APPROVED, PENDING, REJECTED, ProposalStore
 from streamlit.testing.v1 import AppTest
 
+from pm.adapters.tracker_factory import get_tracker
 from pm.approval.audit import audit_trail
 from pm.eval.pm12_cases import ScriptedGateway
 from pm.jobs.morning_brief_job import run_morning_brief_job
+from pm.risk.closing import propose_closing
+from pm.risklog.csv_store import CsvRiskLog
 from pm.scheduling.config import ProjectScheduleConfig
 from pm.seed.build import CHANNEL_ID
+from pm.state.snapshot import build_current_snapshot
+from pm.storage.db import get_connection
 
 APP_PATH = str(Path(__file__).resolve().parents[2] / "app" / "approval_dashboard.py")
 WED = datetime(2026, 9, 16, 2, 30, tzinfo=timezone.utc)
@@ -158,6 +163,31 @@ def test_clicking_approve_sends_it_and_records_who(seeded_db_path, log):
     assert proposal.status == APPLIED and proposal.approver_id == "sharon.silva"
     assert len(log.read_log()) == 1
     assert "sent" in _text(at).lower() and "Nothing is awaiting approval" in _text(at)
+
+
+def test_a_closing_question_is_approved_from_the_page_and_closes_the_entry(seeded_db_path, monkeypatch):
+    conn = get_connection(seeded_db_path)
+    try:
+        conn.execute("UPDATE items SET status = 'done', blocked_since = NULL WHERE id = 'PM-023'")
+        conn.execute("INSERT INTO item_transitions (item_id, from_status, to_status, changed_at) VALUES ('PM-023', 'blocked', 'done', '2026-09-15')")
+        conn.commit()
+    finally:
+        conn.close()
+    log_store = CsvRiskLog()
+    [made] = propose_closing(
+        build_current_snapshot(db_path=seeded_db_path, taken_at=WED.isoformat(), tz_name="Asia/Colombo"), log_store.list_risks(),
+        get_tracker(db_path=seeded_db_path), db_path=seeded_db_path,
+    )
+    at = _app()
+    at.selectbox(key="acting_as").select("sharon.silva").run()
+    _no_exception(at)
+    assert "Close RISK-001? PM-023 is no longer blocked" in _text(at) and "rejecting keeps it open" in _text(at)
+    assert not [box for box in at.selectbox if box.key == f"severity_{made.proposal_id}"]
+
+    at.button(key=f"approve_{made.proposal_id}").click().run()
+
+    _no_exception(at)
+    assert log_store.get_risk("RISK-001").status == "closed" and "closed RISK-001 in the risk log" in _text(at)
 
 
 def test_editing_the_text_then_approving_sends_the_edit_and_keeps_the_original(seeded_db_path, log):

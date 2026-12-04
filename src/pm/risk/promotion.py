@@ -5,6 +5,9 @@ days than the configured threshold (pm.risk.promotion_config). Python decides, f
 only: the age, rebuilt from the item's status transitions (pm.risk.age), and the threshold, read
 from configuration. No model is involved and no day count is written into this module.
 
+An entry that was about an earlier block, since ended, and is no longer open does not cover an item that is blocked again (pm.risk.resolved), so the
+new block can be promoted.
+
 The plan also says who is NOT promoted and why (not yet old enough, already in the risk log, age
 cannot be established), so a person can see the decision, not just its result.
 
@@ -21,6 +24,7 @@ from pm.adapters.tracker_factory import get_tracker
 from pm.risk.age import FROM_CREATION, BlockedAge, compute_blocked_age
 from pm.risk.gaps import BlockerGap, current_blockers, find_gaps
 from pm.risk.promotion_config import PromotionPolicy
+from pm.risk.resolved import reblocked
 from pm.state.moments import parse_moment
 from pm.state.snapshot import ProjectSnapshot
 
@@ -40,6 +44,7 @@ class PromotionPlan:
     below_threshold: list[PromotionCandidate] = field(default_factory=list)  # not yet older than the threshold
     age_unknown: list[tuple[BlockerGap, BlockedAge]] = field(default_factory=list)  # history cannot give an age
     already_logged: list[str] = field(default_factory=list)  # blockers that already have a risk-log entry
+    blocked_again: dict[str, tuple[str, ...]] = field(default_factory=dict)  # item -> entries about an earlier block, which no longer cover it
 
 
 def _transition_note(age: BlockedAge) -> str:
@@ -66,8 +71,11 @@ def plan_promotion(snapshot: ProjectSnapshot, policy: PromotionPolicy, *, db_pat
                 item = item.model_copy(update={"blocked_since": age.entered_on})
         items.append(item)
     rebuilt = snapshot.model_copy(update={"items": items})
+    again = reblocked(rebuilt, tracker)
+    spent = {risk_id for ids in again.values() for risk_id in ids}
+    rebuilt = rebuilt.model_copy(update={"risks": [risk for risk in rebuilt.risks if risk.id not in spent]})
 
-    plan = PromotionPlan(policy=policy, snapshot=rebuilt)
+    plan = PromotionPlan(policy=policy, snapshot=rebuilt, blocked_again=again)
     plan.already_logged.extend(sorted(set(current_blockers(rebuilt)) - {g.item_id for g in find_gaps(rebuilt)}))
     for gap in find_gaps(rebuilt):
         age = ages[gap.item_id]

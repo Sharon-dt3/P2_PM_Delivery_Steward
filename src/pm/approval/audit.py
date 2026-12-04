@@ -20,6 +20,7 @@ from spine.approval.proposals import APPLIED, APPROVED, PENDING, REJECTED, Propo
 from pm.storage.db import DEFAULT_DB_PATH, get_connection
 
 RISK_WRITE_TYPES = frozenset({"risk_log_entry", "channel_risk_entries"})  # the proposal types approving which writes to the risk log
+RISK_CLOSE_TYPES = frozenset({"risk_log_close"})  # approving marks an entry of the risk log closed
 TRACKER_WRITE_TYPES = frozenset({"channel_tracker_changes"})  # ...and the one that writes to the tracker
 REPORT_WRITE_TYPES = frozenset({"weekly_status_report"})  # ...and the one that saves an approved report to a file (it is never sent)
 
@@ -169,6 +170,8 @@ def describe(trail: AuditTrail) -> str:
                 f"commented on {', '.join(sorted(set(done['commented'])))}" if done.get("commented") else "",
                 f"{len(done['skipped'])} skipped (already there or not writable)" if done.get("skipped") else "") if x)
             lines.append(f"Written to the tracker at {trail.sent['created_at']}: {what or trail.sent['target']}.")
+        elif trail.type in RISK_CLOSE_TYPES:
+            lines.append(f"Closed {trail.sent['target']} in the risk log at {trail.sent['created_at']}." if trail.sent else "Not closed yet.")
         elif trail.sent and writes_risk_log:
             applied = next((e for e in reversed(trail.events) if e["action"] == "proposal.applied"), None)
             rating = (applied or {}).get("details", {})

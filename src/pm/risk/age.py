@@ -38,7 +38,7 @@ class BlockedAge:
     note: str = ""
 
 
-def _local_date(stamp: str, tz: str) -> date:
+def local_date(stamp: str, tz: str) -> date:
     if "T" not in stamp:
         return date.fromisoformat(stamp)  # a plain date is the date as written
     return parse_moment(stamp).astimezone(ZoneInfo(tz)).date()
@@ -82,7 +82,7 @@ def compute_blocked_age(
     else:
         entered_at, from_status, source = created_at, None, FROM_CREATION  # blocked since it was created
 
-    entered_on = _local_date(entered_at, tz)
+    entered_on = local_date(entered_at, tz)
     today = as_of.astimezone(ZoneInfo(tz)).date()
     days = (today - entered_on).days
     if days < 0:
