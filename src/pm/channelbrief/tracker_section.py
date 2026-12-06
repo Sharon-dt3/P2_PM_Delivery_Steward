@@ -6,7 +6,8 @@ The facts are the morning brief's own (pm.reporting.facts), fed with the tracker
 
   read      work items, sprints and people, from the tracker PM_TRACKER names (Jira, Azure DevOps)
   not read  commits, chat messages, promises: a brief for a real channel has its own sources for those (pm.channelbrief.facts)
-  risks     only an entry tied to one of the items shown; an entry with no item, or about another project, is left out
+  risks     an entry tied to a ticket the tracker holds, whichever sprint it is in (so a standing risk does not vanish when its sprint is not the one running);
+            an entry with no ticket, a ticket the tracker does not have, or (when projects are named) another project's ticket, is left out
 
 The brief is about work in hand, so it covers the items of the sprint(s) running on the day, plus anything blocked in the same projects. A tracker with
 thousands of open items would otherwise make a message nobody reads. PM_MORNING_BRIEF_PROJECTS narrows it to named projects. With no sprint running there
@@ -68,6 +69,14 @@ def _project(item_id: str) -> str:
     return item_id.rsplit("-", 1)[0].upper()
 
 
+def _is_about_a_ticket_in_view(risk, known: set[str], projects: frozenset[str]) -> bool:
+    """A risk is shown when it names a ticket the tracker really holds (and, when projects are named, one of theirs). Whether it is shown does not
+    depend on which sprint is running: the risk log is a standing record, and a risk on a ticket outside today's sprint is still open. One with no
+    ticket, or a ticket this tracker has never heard of (the sample project's, on a real tracker), is left out."""
+    ticket = risk.related_item_id
+    return bool(ticket) and ticket in known and (not projects or _project(ticket) in projects)
+
+
 def in_hand(snapshot: ProjectSnapshot, projects: frozenset[str]) -> ProjectSnapshot:
     """The snapshot cut down to the work in hand on its own day. Raises NoTrackerBrief when no sprint of the wanted projects is running."""
     day = datetime.fromisoformat(snapshot.taken_at).astimezone(ZoneInfo(snapshot.timezone)).date().isoformat()
@@ -80,14 +89,14 @@ def in_hand(snapshot: ProjectSnapshot, projects: frozenset[str]) -> ProjectSnaps
 
     keys = {_project(item.id) for item in in_sprint}
     items = in_sprint + [item for item in wanted if item.status == "blocked" and item.sprint_id not in running and _project(item.id) in keys]
-    shown = {item.id for item in items}
+    known = {item.id for item in snapshot.items}  # every ticket the tracker holds, not only those in a sprint running today
     sprint_ids = {item.sprint_id for item in in_sprint}
     owners = {item.assignee_id for item in items}
     return snapshot.model_copy(update={
         "items": items,
         "sprints": [sprint for sprint in snapshot.sprints if sprint.id in sprint_ids],
         "roster": [person for person in snapshot.roster if person.id in owners],
-        "risks": [risk for risk in snapshot.risks if risk.related_item_id in shown],
+        "risks": [risk for risk in snapshot.risks if _is_about_a_ticket_in_view(risk, known, projects)],
     })
 
 
