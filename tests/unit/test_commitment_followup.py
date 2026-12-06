@@ -674,3 +674,25 @@ def test_nothing_in_this_module_names_a_threshold_number():
 
 def test_unused_names_are_kept_honest():
     assert date(2026, 9, 18).isoformat() == "2026-09-18" and REJECTED == "rejected"
+
+
+# --- DEB's kill switch (PL-04, ADR-020) ----------------------------------------------------------------------------------------
+
+
+def test_while_the_kill_switch_is_pressed_a_reminder_is_held_not_sent_not_failed_and_goes_when_it_is_released(w, tmp_path, monkeypatch):
+    flag = tmp_path / "kill_switch.json"
+    monkeypatch.setenv("DEB_KILL_SWITCH_FILE", str(flag))
+    w.reminded_before("wei.chen")
+    flag.write_text("{}", encoding="utf-8")
+
+    held = w.by_commitment(w.run(), 3, "nudge")[0]  # #3: wei, due tomorrow
+
+    assert held.status == fu.HELD_BY_KILL_SWITCH
+    assert w.sent() == []
+    assert w.store.get(held.proposal_id).status == "approved"
+    flag.unlink()
+
+    (sent,) = w.by_commitment(w.run(), 3, "nudge")
+
+    assert sent.status == fu.SENT and len(w.sent()) == 1
+    assert w.store.get(sent.proposal_id).status == "applied"

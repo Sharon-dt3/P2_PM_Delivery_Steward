@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from spine.approval.kill_switch import kill_switch_pressed
+
 from pm.approval import service
 from pm.approval.audit import AuditTrail
 from pm.approval.proposals import (
@@ -323,4 +325,6 @@ def handle_claim_new(request: dict, *, db_path: str | Path = DEFAULT_DB_PATH) ->
     card, and each recorded as handed out so the next call does not return it again (pm.approval.card_delivery)."""
     from pm.approval.card_delivery import claim_new_approvals
 
+    if kill_switch_pressed():  # the flow posts what this hands out: while DEB's kill switch is pressed it gets nothing, and nothing is marked handed out
+        return _listed([])
     return _listed(claim_new_approvals(db_path=db_path))

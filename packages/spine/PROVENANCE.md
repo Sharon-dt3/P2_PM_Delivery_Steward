@@ -22,3 +22,10 @@ keeping are folded back into P1's spine deliberately, not implicitly.
   (P2 records the git revision and a dirty flag) merged into the run record
   without overriding any existing field. Backwards compatible. Covered by P2's
   `tests/unit/test_eval_pm12_strict.py`. Candidate for folding back at PM-40.
+- `spine.approval.kill_switch` (new) and `KillSwitchPressedError` in `spine.approval.write_guard`: DEB's kill switch
+  (PL-04, ADR-020). `kill_switch_pressed()` asks one question, whether the file named by `DEB_KILL_SWITCH_FILE` exists
+  (fail closed when it cannot be looked at; no setting means not pressed). The module is the same file P1's spine now has
+  (`2a13f77` in `P3_Agents`), because P1's code, which this repo's tests also run, imports both names. **Not the same:**
+  P1's `guarded_send` checks the switch first; this copy's does not, because here it also gates writes that post nothing (the
+  risk log, the tracker, a saved report). The approval service holds the posts instead (`pm.approval.service`,
+  `pm.approval.cards`). Tests: `tests/test_kill_switch.py`. When the two spines are compared at PM-40, this is a difference to keep on purpose.
