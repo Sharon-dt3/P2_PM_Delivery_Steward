@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from p1.adapters.teams_publisher_mock import LogPublisher
+from spine.approval.kill_switch import HELD_BY_KILL_SWITCH, kill_switch_pressed
 from spine.approval.proposals import (
     APPLIED,
     APPROVED,
@@ -81,6 +82,7 @@ REJECTED_OUTCOME = "rejected"
 REFUSED = "refused"
 SEND_FAILED = "send_failed"
 HELD = "held"  # auto-approve declined: a person has to decide
+KILL_SWITCH_DETAIL = "the kill switch is pressed: nothing is approved for posting or posted until it is released"
 
 
 
@@ -95,7 +97,7 @@ class ApprovalPolicy:
 @dataclass(frozen=True)
 class ActionResult:
     proposal_id: str
-    outcome: str  # sent | rejected | refused | send_failed
+    outcome: str  # sent | rejected | refused | send_failed | held_by_kill_switch
     detail: str
 
 
@@ -218,6 +220,13 @@ def _deny(db_path, approver_id: str, proposal_id: str, attempted: str, why: str)
     return ActionResult(proposal_id, REFUSED, why)
 
 
+def _held_by_kill_switch(proposal_id: str) -> ActionResult | None:
+    """DEB's kill switch (PL-04, ADR-020): while it is pressed nothing is posted, and nobody (a person or the system) approves a post,
+    so the proposal stays as it was -- not failed, not applied -- and goes when the switch is released. Asked again every time it
+    matters, never remembered. It holds posts only: a write to the risk log, the tracker or a report file posts nothing and goes on."""
+    return ActionResult(proposal_id, HELD_BY_KILL_SWITCH, KILL_SWITCH_DETAIL) if kill_switch_pressed() else None
+
+
 def _out_of_scope(proposal: Proposal, publisher, policy: ApprovalPolicy) -> str | None:
     """A real publisher may only post to an allowlisted channel; the log-only
     one posts nowhere, so it needs no allowlist."""
@@ -285,6 +294,8 @@ def approve_and_send(
     scope_problem = _out_of_scope(proposal, publisher, policy)
     if scope_problem:
         return ActionResult(proposal_id, REFUSED, scope_problem)
+    if held := _held_by_kill_switch(proposal_id):
+        return held
 
     final_payload = None
     edited = False
@@ -635,6 +646,8 @@ def _execute(
     scope_problem = _out_of_scope(proposal, publisher, policy)
     if scope_problem and proposal.status == APPROVED:
         return ActionResult(proposal_id, REFUSED, scope_problem)
+    if held := _held_by_kill_switch(proposal_id):  # right before the post: the message stays approved and goes once it is released
+        return held
     if proposal.type in DIRECT_MESSAGE_TYPES:
         return _execute_direct_message(proposal, actor=actor, publisher=publisher, store=store, db_path=db_path,
                                        now=now or datetime.now(timezone.utc))
@@ -758,6 +771,8 @@ def auto_approve_and_send(
     if proposal.type not in MESSAGE_TYPES:
         return _held(proposal_id, "a proposal that changes the risk log or the tracker is never auto-approved; a person has to decide")
 
+    if held_by_switch := _held_by_kill_switch(proposal_id):
+        return held_by_switch
     held = _auto_hold_reason(proposal, policy, publisher, store)
     if held:
         return _held(proposal_id, held)

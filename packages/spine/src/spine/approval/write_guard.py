@@ -68,6 +68,12 @@ class WriteRefusedError(Exception):
     and never a send that happens anyway."""
 
 
+class KillSwitchPressedError(WriteRefusedError):
+    """DEB's kill switch is pressed (PL-04, ADR-020). The same refusal P1's copy of this guard raises, kept here so P1's code,
+    which this repo's tests also run, finds it. This repo's guard does not raise it: it also gates writes that post nothing
+    (the risk log, the tracker, a saved report), so the approval service holds the posts itself (pm.approval.service)."""
+
+
 def guarded_send(
     proposal_id: str,
     *,

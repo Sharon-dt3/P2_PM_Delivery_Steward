@@ -70,6 +70,7 @@ SENT, AWAITING_APPROVAL, REJECTED_STATUS, REFUSED, SEND_FAILED = "sent", "awaiti
 CAP_REACHED, CAP_UNAVAILABLE, QUEUED = "cap_reached", "cap_unavailable", "queued_behind_another_reminder"
 EXCLUDED, NON_WORKING_DAY, NOT_DUE, NO_DATE, ALREADY_DONE, RECORDED = "excluded", "skipped_non_working_day", "not_due", "no_date", "already_done", "recorded"
 NO_LEAD, WAITING, FULFILLED_STATUS, WOULD_SEND, WOULD_AWAIT = "no_lead", "waiting_a_day", "fulfilled", "would_send", "would_await_approval"
+HELD_BY_KILL_SWITCH = service.HELD_BY_KILL_SWITCH  # DEB's kill switch is pressed: approved, not sent, not failed; it goes in the next run after release
 ITEM_UNREADABLE = "item_status_unreadable"  # the tracker could not say whether the item is done: the commitment is neither closed nor chased on a guess
 
 
@@ -276,6 +277,6 @@ class _Run:
         if proposal.status in (PENDING, APPROVED):
             outcome = service.send_approved(proposal.id, publisher=self.publisher, policy=self.policy, store=self.store,
                                             db_path=self.db_path, now=self.moment)
-            status = {service.SENT: SENT, service.SEND_FAILED: SEND_FAILED}.get(outcome.outcome, REFUSED)
+            status = {service.SENT: SENT, service.SEND_FAILED: SEND_FAILED, service.HELD_BY_KILL_SWITCH: HELD_BY_KILL_SWITCH}.get(outcome.outcome, REFUSED)
             return FollowupResult(c.id, c.member_id, action, status, outcome.detail, proposal.id)
         return FollowupResult(c.id, c.member_id, action, REFUSED, f"proposal is {proposal.status}", proposal.id)
