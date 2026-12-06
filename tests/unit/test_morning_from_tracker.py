@@ -83,16 +83,54 @@ def test_no_commit_promise_or_chat_message_is_read(seeded_db_path):
     assert shown.commits == [] and shown.commitments == [] and shown.channel.messages == []
 
 
-def test_a_risk_is_shown_only_when_it_is_about_an_item_that_is_shown(seeded_db_path):
+def _risk(number: str, related: str | None) -> Risk:
+    return Risk(id=f"RISK-{number}", title="t", description="d", severity="low", status="open", related_item_id=related, opened_at="2026-09-01")
+
+
+def _outside_the_sprint_in_hand(snapshot) -> str:
+    in_hand_ids = {item.id for item in in_hand(snapshot, frozenset()).items}
+    return next(item.id for item in snapshot.items if item.id not in in_hand_ids)
+
+
+def test_a_risk_is_shown_when_its_ticket_is_in_the_tracker_even_if_that_ticket_is_not_in_a_sprint_running_today(seeded_db_path):
+    """The risk log is a standing record: whether a risk reaches the brief must not depend on which sprint happens to be running."""
     snapshot = build_current_snapshot(seeded_db_path, taken_at=MOMENT.isoformat(), tz_name=TZ)
-    inside = in_hand(snapshot, frozenset()).items[0].id
+    outside = _outside_the_sprint_in_hand(snapshot)
 
-    def risk(number: str, related: str | None) -> Risk:
-        return Risk(id=f"RISK-{number}", title="t", description="d", severity="low", status="open", related_item_id=related, opened_at="2026-09-01")
-
-    shown = in_hand(snapshot.model_copy(update={"risks": [risk("901", inside), risk("902", None), risk("903", "ZZZ-1")]}), frozenset())
+    shown = in_hand(snapshot.model_copy(update={"risks": [_risk("901", outside)]}), frozenset())
 
     assert [r.id for r in shown.risks] == ["RISK-901"]
+    assert outside not in {item.id for item in shown.items}  # the risk is listed, not the ticket: the brief stays about the work in hand
+
+
+def test_such_a_risk_is_written_into_the_open_risks_section_with_its_ticket(seeded_db_path):
+    snapshot = build_current_snapshot(seeded_db_path, taken_at=MOMENT.isoformat(), tz_name=TZ)
+    outside = _outside_the_sprint_in_hand(snapshot)
+    shown = in_hand(snapshot.model_copy(update={"risks": [_risk("901", outside)]}), frozenset())
+
+    text = tracker_render.render_tracker_facts(section_module.compute_morning_brief_facts(shown), "Jira")
+
+    assert f"## Open risks (1)\n- RISK-901: t (low, {outside})" in text
+
+
+def test_a_risk_with_no_ticket_or_a_ticket_the_tracker_does_not_have_is_left_out(seeded_db_path):
+    """The seeded sample's risks, on a real tracker, are about tickets it has never heard of: they still never reach a channel."""
+    snapshot = build_current_snapshot(seeded_db_path, taken_at=MOMENT.isoformat(), tz_name=TZ)
+
+    shown = in_hand(snapshot.model_copy(update={"risks": [_risk("902", None), _risk("903", "ZZZ-1")]}), frozenset())
+
+    assert shown.risks == []
+
+
+def test_with_named_projects_only_risks_on_tickets_of_those_projects_are_shown(seeded_db_path):
+    snapshot = build_current_snapshot(seeded_db_path, taken_at=MOMENT.isoformat(), tz_name=TZ)
+    inside = in_hand(snapshot, frozenset()).items[0]
+    other = inside.model_copy(update={"id": "ZZZ-1"})
+    both = snapshot.model_copy(update={"items": [*snapshot.items, other], "risks": [_risk("904", inside.id), _risk("905", "ZZZ-1")]})
+
+    shown = in_hand(both, frozenset({inside.id.rsplit("-", 1)[0]}))
+
+    assert [r.id for r in shown.risks] == ["RISK-904"]
 
 
 def test_it_can_be_narrowed_to_named_projects(seeded_db_path):
