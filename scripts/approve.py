@@ -10,6 +10,8 @@ the Teams card calls, so a decision made here leaves the same records.
   reject  ID --as WHO [--reason TEXT]
   retry   ID                        redo an approved proposal whose send or risk-log write failed
   audit   ID                        who decided, when, original vs applied
+  why     ID                        why a pending proposal waits for a person (reads only)
+  settings --as WHO                 where an approval goes, and whether WHO is accepted (reads only)
 
 WHO must be listed in PM_APPROVER_IDS (comma-separated). The publisher is
 chosen by TEAMS_PUBLISHER_MODE as everywhere else: log-only unless set to
@@ -35,6 +37,7 @@ from spine.approval.proposals import ProposalNotFoundError, ProposalStore
 
 from pm.approval import service
 from pm.approval.audit import audit_trail, describe
+from pm.approval.settings import describe_for
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -60,6 +63,10 @@ def _parser() -> argparse.ArgumentParser:
     retry.add_argument("proposal_id")
     audit = sub.add_parser("audit")
     audit.add_argument("proposal_id")
+    why = sub.add_parser("why")
+    why.add_argument("proposal_id")
+    settings = sub.add_parser("settings")
+    settings.add_argument("--as", dest="approver", default="")
     return parser
 
 
@@ -74,6 +81,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{p.proposal_id}  {p.local_date}  {what}  proposed {p.created_at}")
         if not pending:
             print("Nothing is awaiting a decision.")
+        return 0
+
+    if args.command == "why":
+        print(service.explain_hold(args.proposal_id, **kwargs) or "Nothing is holding it back: auto-approve takes it on its next run.")
+        return 0
+
+    if args.command == "settings":
+        print("\n".join(describe_for(args.approver)))
         return 0
 
     if args.command in ("show", "audit"):

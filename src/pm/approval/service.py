@@ -133,6 +133,11 @@ def _is_approver(approver_id: str, policy: ApprovalPolicy) -> bool:
     return bool(who) and who != AUTO_APPROVER and who in policy.approver_ids
 
 
+def may_approve(approver_id: str, policy: ApprovalPolicy | None = None) -> bool:
+    """Whether this id is on the approver list, as approving or rejecting checks it."""
+    return _is_approver(approver_id, policy if policy is not None else load_approval_policy())
+
+
 def _not_executable(proposal: Proposal) -> str | None:
     if proposal.type in EXECUTABLE_TYPES:
         return None
