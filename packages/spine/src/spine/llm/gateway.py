@@ -182,6 +182,10 @@ class LLMGateway:
         self.bedrock_aws_region = bedrock_aws_region or os.environ.get("AWS_REGION")
         self.bedrock_model_id = bedrock_model_id or os.environ.get("BEDROCK_MODEL_ID")
         self.max_attempts = max_attempts
+        # DEB, which starts the agents, tells each one its own name here, so that agents sharing
+        # this call log (P1's two runners and the Jira worklog) can be told apart. An agent started
+        # by hand has none, and its log lines are as they always were.
+        self.agent = os.environ.get("DEB_AGENT_NAME", "").strip() or None
 
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -517,6 +521,8 @@ class LLMGateway:
             "cache_hit": response.cache_hit,
             "degraded": response.degraded,
         }
+        if self.agent:
+            entry["agent"] = self.agent
         with self.call_log_path.open("a") as f:
             f.write(json.dumps(entry) + "\n")
         logger.info("llm_call %s", entry)
