@@ -4,7 +4,8 @@ APScheduler keeps its schedule in memory. A job whose fire time passes while the
 grace (see scheduler.add_scheduled_jobs) only covers a process that was running but delayed. So a runner stopped on Friday afternoon and started on Saturday
 has silently skipped Friday. This module makes that visible and fixes it, for any cron job on any APScheduler scheduler.
 
-  RunLedger   which scheduled runs finished, by job id and by the instant they were scheduled for. A small SQLite table; created on first use.
+  RunLedger   which scheduled runs finished, by job id and by the instant they were scheduled for. A small SQLite table; created on first use. Beside it, for the
+              process that supervises P2 (DEB, whose ADR-032 describes them), two more tables with the same key: when each run began, and why a run failed.
   CatchUp     at startup, for each cron job: find its most recent scheduled fire time inside the lookback window; if the ledger has no finished run for it,
               run it once now, passing `moment=<the scheduled time>` so it does the work of that day and not of today.
 
@@ -26,21 +27,31 @@ from __future__ import annotations
 import inspect
 import logging
 import sqlite3
+import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from apscheduler.events import EVENT_JOB_EXECUTED, JobExecutionEvent
+from apscheduler.events import (
+    EVENT_JOB_ERROR,
+    EVENT_JOB_EXECUTED,
+    EVENT_JOB_SUBMITTED,
+    JobExecutionEvent,
+    JobSubmissionEvent,
+)
 from apscheduler.triggers.cron import CronTrigger
 
 logger = logging.getLogger("spine.scheduling.catchup")
 
 DEFAULT_LOOKBACK = timedelta(hours=72)
 DEFAULT_GRACE = timedelta(hours=6)  # the same tolerance scheduler.add_scheduled_jobs gives a late fire
+DETAIL_LENGTH = 300  # a failure's reason is kept this short
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS scheduler_runs (job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, ran_at TEXT NOT NULL, PRIMARY KEY (job_id, scheduled_for))",
+    "CREATE TABLE IF NOT EXISTS scheduler_run_starts (job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, started_at TEXT NOT NULL, PRIMARY KEY (job_id, scheduled_for))",
+    "CREATE TABLE IF NOT EXISTS scheduler_run_errors (job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, detail TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (job_id, scheduled_for))",
     "CREATE TABLE IF NOT EXISTS scheduler_ledger (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 )
 
@@ -84,6 +95,18 @@ class RunLedger:
             conn.execute("INSERT OR REPLACE INTO scheduler_runs (job_id, scheduled_for, ran_at) VALUES (?, ?, ?)",
                          (job_id, _utc(scheduled_for).isoformat(), _utc(ran_at or datetime.now(timezone.utc)).isoformat()))
 
+    def begin(self, job_id: str, scheduled_for: datetime, started_at: datetime | None = None) -> None:
+        """Note that a run has begun. A fire time run again has one start, the latest: a start later than the last end is a new attempt."""
+        with self._open() as conn:
+            conn.execute("INSERT OR REPLACE INTO scheduler_run_starts (job_id, scheduled_for, started_at) VALUES (?, ?, ?)",
+                         (job_id, _utc(scheduled_for).isoformat(), _utc(started_at or datetime.now(timezone.utc)).isoformat()))
+
+    def fail(self, job_id: str, scheduled_for: datetime, detail: str, at: datetime | None = None) -> None:
+        """Note that a run did not do its work, and why in one short line. It is not a finished run, so the next start makes it up as before."""
+        with self._open() as conn:
+            conn.execute("INSERT OR REPLACE INTO scheduler_run_errors (job_id, scheduled_for, detail, at) VALUES (?, ?, ?, ?)",
+                         (job_id, _utc(scheduled_for).isoformat(), detail[:DETAIL_LENGTH], _utc(at or datetime.now(timezone.utc)).isoformat()))
+
     def runs(self, job_id: str) -> list[datetime]:
         with self._open() as conn:
             return [datetime.fromisoformat(row[0]) for row in conn.execute("SELECT scheduled_for FROM scheduler_runs WHERE job_id = ? ORDER BY scheduled_for", (job_id,))]
@@ -119,26 +142,82 @@ class CatchUp:
     def __init__(
         self, scheduler, ledger: RunLedger, *, lookback: timedelta = DEFAULT_LOOKBACK, grace: timedelta = DEFAULT_GRACE,
         succeeded: Callable[[str, object], bool] | None = None, hold: Callable[[Callable], dict | None] | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
         self._scheduler, self._ledger = scheduler, ledger
         self._lookback, self._grace = lookback, grace
         self._succeeded = succeeded or (lambda job_id, result: True)
         self._hold = hold or (lambda func: None)
+        self._clock = clock
+        self._begun: set[tuple[str, datetime]] = set()  # runs whose start is noted and whose end is not yet
+        self._ended_first: set[tuple[str, datetime]] = set()  # runs whose end was noted before their start was (see _on_submitted)
+        self._lock = threading.Lock()
         self._made_up: dict[str, tuple[str, datetime]] = {}  # catch-up job id -> (the job it stands for, the fire time it makes up)
 
     def listen(self) -> None:
-        """Record every run that finishes, live or made up. Call before the scheduler starts."""
+        """Record every run that begins, finishes or fails, live or made up. Call before the scheduler starts."""
+        self._scheduler.add_listener(self._on_submitted, EVENT_JOB_SUBMITTED)
         self._scheduler.add_listener(self._on_executed, EVENT_JOB_EXECUTED)
+        self._scheduler.add_listener(self._on_error, EVENT_JOB_ERROR)
+
+    def _stands_for(self, event_job_id: str, scheduled_for: datetime) -> tuple[str, datetime]:
+        """The job and fire time a run stands for: a made-up run stands for the fire time it makes up, not for the moment it was handed over."""
+        return self._made_up.get(event_job_id, (event_job_id, scheduled_for))
+
+    def _on_submitted(self, event: JobSubmissionEvent) -> None:
+        """The job has been handed to its executor, which is when it begins. Several fire times folded into one run stand for the latest."""
+        job_id, scheduled_for = self._stands_for(event.job_id, event.scheduled_run_times[-1])
+        if self._ended_already(job_id, scheduled_for):
+            return  # a job that returns at once can end before the scheduler tells us it was handed over; a start after the end would read as a new run going
+        self._noting(job_id, "start", lambda: self._ledger.begin(job_id, scheduled_for, self._clock()))
+
+    def _ended_already(self, job_id: str, scheduled_for: datetime) -> bool:
+        """True if this run's end came before the news of its start, which is then dropped. Otherwise the run is noted as begun."""
+        key = (job_id, scheduled_for)
+        with self._lock:
+            if key in self._ended_first:
+                self._ended_first.discard(key)
+                return True
+            self._begun.add(key)
+            return False
+
+    def _note_end(self, job_id: str, scheduled_for: datetime) -> None:
+        key = (job_id, scheduled_for)
+        with self._lock:
+            if key in self._begun:
+                self._begun.discard(key)
+            else:
+                self._ended_first.add(key)
+
+    def _on_error(self, event: JobExecutionEvent) -> None:
+        job_id, scheduled_for = self._stands_for(event.job_id, event.scheduled_run_time)
+        self._note_end(job_id, scheduled_for)
+        reason = f"{type(event.exception).__name__}: {event.exception}"
+        self._noting(job_id, "failure", lambda: self._ledger.fail(job_id, scheduled_for, reason, self._clock()))
 
     def _on_executed(self, event: JobExecutionEvent) -> None:
-        job_id, scheduled_for = self._made_up.get(event.job_id, (event.job_id, event.scheduled_run_time))
+        job_id, scheduled_for = self._stands_for(event.job_id, event.scheduled_run_time)
+        self._note_end(job_id, scheduled_for)
         try:
-            if self._succeeded(job_id, event.retval):
-                self._ledger.record(job_id, scheduled_for)
-            else:
-                logger.warning("catch_up_not_recorded job=%s scheduled_for=%s reason=the job reported it had not done its work", job_id, scheduled_for)
-        except Exception as exc:  # noqa: BLE001 - a ledger problem must not take a job's thread down
+            did_its_work = self._succeeded(job_id, event.retval)
+        except Exception as exc:  # noqa: BLE001 - the caller's check must not take a job's thread down
             logger.error("catch_up_record_failed job=%s error=%s: %s", job_id, type(exc).__name__, exc)
+            return
+        if did_its_work:
+            self._noting(job_id, "run", lambda: self._ledger.record(job_id, scheduled_for))
+            return
+        logger.warning("catch_up_not_recorded job=%s scheduled_for=%s reason=the job reported it had not done its work", job_id, scheduled_for)
+        status = getattr(event.retval, "status", None)
+        reason = "the job reported it had not done its work" + (f" (status {status})" if status else "") + "; it is tried again at the next start"
+        self._noting(job_id, "failure", lambda: self._ledger.fail(job_id, scheduled_for, reason, self._clock()))
+
+    @staticmethod
+    def _noting(job_id: str, what: str, write: Callable[[], None]) -> None:
+        """A ledger problem must not take a job's thread down: it is logged and the run goes on."""
+        try:
+            write()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("catch_up_record_failed job=%s what=%s error=%s: %s", job_id, what, type(exc).__name__, exc)
 
     def plan(self, now: datetime | None = None) -> list[CatchUpItem]:
         """The runs to make up: for each cron job, its latest fire time since the ledger was armed and within the lookback, if no finished run is recorded for it."""
