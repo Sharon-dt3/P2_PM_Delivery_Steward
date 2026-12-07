@@ -73,3 +73,26 @@ def test_reject(cli, seeded_db_path, proposal, capsys):
     code, out = _run(cli, seeded_db_path, capsys, "reject", proposal, "--as", "sharon.silva", "--reason", "stale")
 
     assert code == 0 and "rejected" in out.lower()
+
+
+def test_why_says_what_holds_a_pending_proposal_back_and_changes_nothing(cli, seeded_db_path, proposal, capsys):
+    code, out = _run(cli, seeded_db_path, capsys, "why", proposal)
+
+    assert code == 0 and "auto-approve is off" in out
+    assert ProposalStore(seeded_db_path).get(proposal).status == "pending"
+
+
+def test_why_of_a_proposal_that_is_not_there_says_so(cli, seeded_db_path, capsys):
+    code, out = _run(cli, seeded_db_path, capsys, "why", "nope")
+
+    assert code == 0 and "no proposal" in out
+
+
+def test_settings_say_whether_the_account_is_accepted_without_naming_the_approvers(cli, seeded_db_path, capsys):
+    code, accepted = _run(cli, seeded_db_path, capsys, "settings", "--as", "sharon.silva")
+    _, refused = _run(cli, seeded_db_path, capsys, "settings", "--as", "mallory")
+
+    assert code == 0
+    assert "accepted as an approver: yes" in accepted and "NO" in refused
+    assert "approvers on the list: 1" in accepted and "publisher:" in accepted
+    assert "sharon.silva" not in refused
