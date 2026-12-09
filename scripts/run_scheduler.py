@@ -66,6 +66,7 @@ from pm.scheduling.channel_briefs import (
     add_brief_jobs,
     add_channel_brief_jobs,
     channel_entries,
+    stop_waiting,
 )
 from pm.scheduling.clock import (
     parse_at,
@@ -365,6 +366,7 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     except KeyboardInterrupt:
         print("Stopping.")
     finally:
+        stop_waiting()  # an evening brief waiting for P1's record gives up now, or the process would stay until its wait ended
         scheduler.shutdown(wait=False)
         heartbeat.remove()
     return 0

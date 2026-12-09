@@ -27,10 +27,23 @@ covers a process that was running but delayed). So a scheduler stopped on Friday
 
 Idempotency is the second safety: every job keys its proposal by channel and local date (or week ending), so a made-up run that finds the day already proposed makes no second one.
 
+## An evening brief waits for P1's record while the scheduler runs
+
+P1 writes the day's outcome record after its digest. The evening brief is due fifteen minutes after the digest, but if P1 is slow the record is not there yet and the brief
+ends as `no_data` (`record_not_written_yet`). Before this, nothing tried again until the next start. Now an evening brief that the clock fires asks again every five minutes
+for up to `PM_EVENING_WAIT_MINUTES` (default 60; `0` turns it off), and makes the brief as soon as the record is there. It is the same job, so the run is recorded once, at the
+moment it was scheduled for.
+
+It waits only in that case: not for a record that is missing for another reason (none at all, or one P1 did not clear to pass on), and never when the run is made for a given
+moment (a catch-up at start, a full cycle, a hand run), because the record of a day that is over will not change by waiting. When the scheduler is stopped the wait ends at once
+and the next start makes the brief up as before. Morning briefs do not wait (they read yesterday's record). A brief with the tracker's part (`--tracker-evening`) does not wait
+either: it is made from the tracker alone when the chat has nothing, and a second run for the same day finds that proposal.
+
 ## Switches
 
 - `--no-catch-up` on the scheduler, or `PM_CATCH_UP_HOURS=0`: off, and nothing is written to the database.
 - `PM_CATCH_UP_HOURS=N`: how far back a missed run is made up.
+- `PM_EVENING_WAIT_MINUTES=N`: how long a scheduled evening brief waits for P1's record (default 60; `0` off).
 - `--print-schedule` starts nothing and writes nothing.
 
 ## Not covered

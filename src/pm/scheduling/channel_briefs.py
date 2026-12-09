@@ -12,14 +12,18 @@ briefs (add_channel_brief_jobs): a scheduler started with --tracker-only lists t
 
 from __future__ import annotations
 
+import functools
+import logging
 import os
+import threading
+import time as _time
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from spine.scheduling.scheduler import ScheduleSpec, add_scheduled_jobs
 
 from pm.channelbrief.facts import EVENING, MORNING
-from pm.jobs.channel_brief_job import run_channel_brief_job
+from pm.jobs.channel_brief_job import NO_DATA, RECORD_NOT_WRITTEN_YET, run_channel_brief_job
 from pm.scheduling.config import (
     P1_CHANNEL_CONFIG_DIR,
     ProjectScheduleConfig,
@@ -29,7 +33,54 @@ from pm.storage.db import DEFAULT_DB_PATH
 
 MORNING_AT = time(8, 0)
 EVENING_AFTER_DIGEST_MINUTES = 15
+ENV_EVENING_WAIT_MINUTES = "PM_EVENING_WAIT_MINUTES"  # how long a scheduled evening brief keeps asking for P1's record when it is not written yet; 0 turns it off
+DEFAULT_EVENING_WAIT_MINUTES = 60
+EVENING_ASK_EVERY_SECONDS = 300
 ENV_MESSAGE_LABEL = "PM_MESSAGE_LABEL"  # names this P2 on what it posts when more than one posts to a channel, e.g. [Azure DevOps]
+
+
+logger = logging.getLogger(__name__)
+_STOPPING = threading.Event()  # set when the scheduler is being shut down, so a brief that is waiting for P1's record does not hold the process up
+
+
+def stop_waiting() -> None:
+    """Call when the scheduler is shut down: an evening brief that is waiting for P1's record gives up at once, and the next start makes it up as it always did."""
+    _STOPPING.set()
+
+
+def evening_wait() -> timedelta | None:
+    """How long an evening brief waits for P1's record, from PM_EVENING_WAIT_MINUTES; None when it is 0 (it does not wait). A value that cannot be read says what is wrong."""
+    raw = (os.environ.get(ENV_EVENING_WAIT_MINUTES) or str(DEFAULT_EVENING_WAIT_MINUTES)).strip()
+    try:
+        minutes = float(raw)
+    except ValueError:
+        raise ValueError(f"{ENV_EVENING_WAIT_MINUTES} must be a number of minutes (0 turns waiting off); got {raw!r}") from None
+    if minutes < 0:
+        raise ValueError(f"{ENV_EVENING_WAIT_MINUTES} must not be negative; got {raw!r}")
+    return timedelta(minutes=minutes) if minutes else None
+
+
+@functools.wraps(run_channel_brief_job)
+def run_evening_brief(*args, wait: timedelta | None = None, every: float = EVENING_ASK_EVERY_SECONDS, sleep=_STOPPING.wait, clock=_time.monotonic, **kwargs):
+    """The evening brief as the scheduler fires it. P1 writes the day's record after its digest, and when the brief's time comes first the brief has nothing to
+    work from (NO_DATA, record_not_written_yet). Fired by the clock, it asks again every few minutes until the record is there or `wait` has passed, then
+    returns the last result; the same job, so the catch-up ledger sees one run. A run made for a given moment (a catch-up, a full cycle, a hand run) never
+    waits: P1's record for a day that is over will not change by waiting."""
+    result = run_channel_brief_job(*args, **kwargs)
+    limit = evening_wait() if wait is None else wait
+    if kwargs.get("moment") is not None or not limit:
+        return result
+    deadline = clock() + limit.total_seconds()
+    while _is_waiting_for_record(result) and clock() < deadline:
+        logger.info("%s: P1's record for the day is not written yet; asking again in %s seconds", result.channel_name, every)
+        if sleep(every):  # the scheduler is closing
+            break
+        result = run_channel_brief_job(*args, **kwargs)
+    return result
+
+
+def _is_waiting_for_record(result) -> bool:
+    return result.status == NO_DATA and result.record_code == RECORD_NOT_WRITTEN_YET
 
 
 class UnknownChannel(ValueError):
@@ -97,6 +148,6 @@ def add_channel_brief_jobs(scheduler, channels: list[str], *, db_path: str | Pat
 def add_brief_jobs(scheduler, entries, kind: str, **job_options) -> None:
     """One kind of brief for each channel in `entries` (see channel_entries). `job_options` go to run_channel_brief_job."""
     add_scheduled_jobs(
-        scheduler, entries, to_spec=_spec(kind), job_fn=run_channel_brief_job,
+        scheduler, entries, to_spec=_spec(kind), job_fn=run_evening_brief if kind == EVENING else run_channel_brief_job,
         job_kwargs=lambda entry: {"config": entry[0], "channel_name": entry[1], "kind": kind, **job_options},
     )

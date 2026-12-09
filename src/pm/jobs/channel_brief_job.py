@@ -57,6 +57,7 @@ from pm.storage.db import DEFAULT_DB_PATH
 PROPOSED_FROM_RECORD = "proposed_from_record"  # a brief was made and proposed (from the record, the tracker or both)
 SKIPPED_NON_WORKING_DAY = "skipped_non_working_day"
 NO_DATA = "no_data"  # nothing real to make a brief from: nothing is proposed
+RECORD_NOT_WRITTEN_YET = "record_not_written_yet"  # why a NO_DATA brief had nothing: P1 has not written the day's record, which may still come
 ENV_LABEL = "PM_CHANNEL_BRIEF_LABEL"
 ENV_BATCHES = "PM_CHANNEL_BATCHES"  # "0" turns off proposing the tracker and risk batches from the record (default: on)
 
@@ -76,6 +77,7 @@ class ChannelBriefResult:
     delivery_detail: str = ""
     proposal_id: str | None = None
     batches: str = ""  # what proposing the tracker and risk batches from the same record did: off | error | refused | a sentence
+    record_code: str = ""  # for NO_DATA, why the record could not be used (no_record, record_not_written_yet, ...); "" otherwise
 
 
 @mirrored
@@ -105,16 +107,16 @@ def run_channel_brief_job(
         return ChannelBriefResult(**base, status=SKIPPED_NON_WORKING_DAY, detail=f"{local_day} is not a working day for {channel_name}")
     if not dry_run:
         follow_the_log(db_path)  # both parts of the message read the database's copy of the risk log
-    facts, record_problem = None, ""
+    facts, record_problem, record_code = None, "", ""
     try:
         facts = compute_channel_brief_facts(
             config.channel_id, channel_name, kind, local_day, db_path=db_path, outcomes_dir=outcomes_dir, directory=directory,
             repos=repos_for(channel_name, config.channel_id), timezone=config.timezone,
         )
     except NoUsableRecord as exc:
-        if exc.code not in ("no_record", "record_not_written_yet"):  # a refused record is P1 withholding consent: leave the same row P2's other readers leave
+        if exc.code not in ("no_record", RECORD_NOT_WRITTEN_YET):  # a refused record is P1 withholding consent: leave the same row P2's other readers leave
             _log_refused(db_path, config.channel_id, local_day, exc)
-        record_problem = exc.reason
+        record_problem, record_code = exc.reason, exc.code
 
     if tracker:
         return _brief_with_tracker(
@@ -122,7 +124,7 @@ def run_channel_brief_job(
             db_path=db_path, publisher=publisher, policy=policy, dry_run=dry_run, batches=batches,
         )
     if facts is None:
-        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {record_problem}")
+        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {record_problem}", record_code=record_code)
 
     label = os.environ.get(ENV_LABEL, "")
     message = render_message(facts, label=label)
