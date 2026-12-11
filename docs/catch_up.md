@@ -39,10 +39,25 @@ moment (a catch-up at start, a full cycle, a hand run), because the record of a 
 and the next start makes the brief up as before. Morning briefs do not wait (they read yesterday's record). A brief with the tracker's part (`--tracker-evening`) does not wait
 either: it is made from the tracker alone when the chat has nothing, and a second run for the same day finds that proposal.
 
+## While the scheduler is running: a machine that slept
+
+Catch-up at start covers a scheduler that was stopped. A Mac that sleeps through a fire time and wakes with the process still alive has no start to make anything up at, and
+APScheduler drops what it slept through for longer than its six-hour grace. So the scheduler also looks again every `PM_CATCH_UP_TICK_MINUTES` (default 10) with the same plan:
+the latest fire time of each job inside the lookback, if no finished run is recorded for it, is made up with `moment=` that time, and under the same rules (a run more than six
+hours late is proposed for a person and never posted by itself). Three more rules keep it from doing a run twice or forever:
+
+- a fire time younger than ten minutes is left alone: the scheduler's own late run of it may be starting just now;
+- a fire time whose run is under way (the scheduler's own, or one made up and not yet ended) is left alone;
+- a fire time is handed over at most three times in all, the start-up make-up counting as the first, so a job that keeps reporting it has nothing to work from is not hammered.
+
+The banner says "Catch-up while running: every 10 minutes ...". Found on 11 Dec 2026: both stewards missed their morning briefs and gap detection because the Mac slept, and made them up only
+when they were restarted.
+
 ## Switches
 
 - `--no-catch-up` on the scheduler, or `PM_CATCH_UP_HOURS=0`: off, and nothing is written to the database.
 - `PM_CATCH_UP_HOURS=N`: how far back a missed run is made up.
+- `PM_CATCH_UP_TICK_MINUTES=N`: how often a running scheduler looks again for a missed run (default 10; `0` off, catch-up at start stays).
 - `PM_EVENING_WAIT_MINUTES=N`: how long a scheduled evening brief waits for P1's record (default 60; `0` off).
 - `--print-schedule` starts nothing and writes nothing.
 
