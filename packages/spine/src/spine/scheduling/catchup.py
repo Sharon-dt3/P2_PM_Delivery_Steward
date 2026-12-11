@@ -9,6 +9,10 @@ has silently skipped Friday. This module makes that visible and fixes it, for an
   CatchUp     at startup, for each cron job: find its most recent scheduled fire time inside the lookback window; if the ledger has no finished run for it,
               run it once now, passing `moment=<the scheduled time>` so it does the work of that day and not of today.
 
+The same mechanism runs while the scheduler is running (`run_missed`, on a timer the caller adds): a machine that sleeps through a fire time and wakes with the
+process still alive has no start to make anything up at, and APScheduler drops what it slept through for longer than its grace. Run on a timer, the plan finds what was
+missed since the last look and makes it up, under the same four rules and one more: a fire time is tried only a few times and never while a run of it is under way.
+
 Four rules keep it safe:
 
   1. A ledger can only vouch for what it watched. The first time it is opened it records when it was "armed", and only fire times after that are ever caught
@@ -47,6 +51,8 @@ logger = logging.getLogger("spine.scheduling.catchup")
 
 DEFAULT_LOOKBACK = timedelta(hours=72)
 DEFAULT_GRACE = timedelta(hours=6)  # the same tolerance scheduler.add_scheduled_jobs gives a late fire
+DEFAULT_SETTLE = timedelta(minutes=10)  # a fire time this fresh is left to the scheduler's own run of it, which may be starting just now
+DEFAULT_ATTEMPTS = 3  # how many times a running scheduler makes up one fire time: a job that keeps reporting it has nothing to work from is not hammered
 DETAIL_LENGTH = 300  # a failure's reason is kept this short
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS scheduler_runs (job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, ran_at TEXT NOT NULL, PRIMARY KEY (job_id, scheduled_for))",
@@ -153,6 +159,8 @@ class CatchUp:
         self._ended_first: set[tuple[str, datetime]] = set()  # runs whose end was noted before their start was (see _on_submitted)
         self._lock = threading.Lock()
         self._made_up: dict[str, tuple[str, datetime]] = {}  # catch-up job id -> (the job it stands for, the fire time it makes up)
+        self._queued: set[tuple[str, datetime]] = set()  # made-up runs handed to the scheduler and not yet ended
+        self._attempts: dict[tuple[str, datetime], int] = {}  # how many times each fire time has been handed over
 
     def listen(self) -> None:
         """Record every run that begins, finishes or fails, live or made up. Call before the scheduler starts."""
@@ -184,6 +192,7 @@ class CatchUp:
     def _note_end(self, job_id: str, scheduled_for: datetime) -> None:
         key = (job_id, scheduled_for)
         with self._lock:
+            self._queued.discard(key)
             if key in self._begun:
                 self._begun.discard(key)
             else:
@@ -246,6 +255,34 @@ class CatchUp:
         was asked about only decides what was missed; the run itself always starts at the real current time."""
         for item in items:
             once = f"{item.job_id}:catch-up:{item.scheduled_for.isoformat()}"
-            self._made_up[once] = (item.job_id, item.scheduled_for)
+            key = (item.job_id, item.scheduled_for)
+            with self._lock:
+                self._queued.add(key)
+                self._attempts[key] = self._attempts.get(key, 0) + 1
+            self._made_up[once] = key
             self._scheduler.add_job(item.func, trigger="date", run_date=datetime.now(timezone.utc), kwargs=item.kwargs, id=once, replace_existing=True,
                                     misfire_grace_time=3600)
+
+    def run_missed(
+        self, now: datetime | None = None, *, settle: timedelta = DEFAULT_SETTLE, max_attempts: int = DEFAULT_ATTEMPTS
+    ) -> list[CatchUpItem]:
+        """What a running scheduler does on a timer: make up what it was not awake to run (a sleeping machine, a run that raised or reported it had nothing to work from).
+        The same plan as at startup, less three things: a fire time younger than `settle` (the scheduler's own late run of it may be starting), one whose run is under
+        way (the scheduler's, or one handed over earlier and not ended), and one already handed over `max_attempts` times. Never raises: the next look must still happen."""
+        now = _utc(now or self._clock())
+        try:
+            items = [item for item in self.plan(now) if self._may_try(item, now, settle, max_attempts)]
+            self.schedule(items)
+        except Exception:
+            logger.exception("catch_up_looking_for_missed_runs_failed")
+            return []
+        for item in items:
+            logger.warning("catch_up_while_running job=%s scheduled_for=%s late=%s", item.job_id, item.scheduled_for.isoformat(), item.late)
+        return items
+
+    def _may_try(self, item: CatchUpItem, now: datetime, settle: timedelta, max_attempts: int) -> bool:
+        key = (item.job_id, item.scheduled_for)
+        with self._lock:
+            under_way = key in self._begun or key in self._queued
+            tried = self._attempts.get(key, 0)
+        return not under_way and tried < max_attempts and now - item.scheduled_for >= settle

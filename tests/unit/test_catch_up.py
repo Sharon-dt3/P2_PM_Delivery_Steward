@@ -13,7 +13,12 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from apscheduler.events import EVENT_JOB_EXECUTED, JobExecutionEvent
+from apscheduler.events import (
+    EVENT_JOB_EXECUTED,
+    EVENT_JOB_SUBMITTED,
+    JobExecutionEvent,
+    JobSubmissionEvent,
+)
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
@@ -362,3 +367,151 @@ def test_the_scheduler_script_says_what_it_made_up_and_no_catch_up_switches_it_o
 
     runner.main(["--db", str(seeded_db_path), "--gateway", "scripted"], block=False)
     assert "nothing was missed" in capsys.readouterr().out
+
+
+# --- while it runs: a machine that slept through a fire time and woke with the process alive ---------------------------------------------------------
+
+
+def once_id(item) -> str:
+    return f"{item.job_id}:catch-up:{item.scheduled_for.isoformat()}"
+
+
+def test_a_run_slept_through_is_made_up_by_the_look_while_running(tmp_path):
+    catch_up, _, _ = plan_for(tmp_path, ("morning", job, weekday_at(8)))
+
+    (item,) = catch_up.run_missed(SAT_MORNING)
+
+    assert item.job_id == "morning" and item.kwargs["moment"] == at_colombo(18, 8)  # Friday's work, not today's
+    assert catch_up._scheduler.get_job(once_id(item)) is not None  # handed to the scheduler as a one-off job
+
+
+def test_a_run_already_handed_over_is_not_handed_over_again_while_it_is_going(tmp_path):
+    catch_up, _, _ = plan_for(tmp_path, ("morning", job, weekday_at(8)))
+    catch_up.run_missed(SAT_MORNING)
+
+    assert catch_up.run_missed(SAT_MORNING + timedelta(minutes=10)) == []
+
+
+def test_a_run_that_finished_is_not_made_up_again(tmp_path):
+    catch_up, ledger, _ = plan_for(tmp_path, ("morning", job, weekday_at(8)))
+    (item,) = catch_up.run_missed(SAT_MORNING)
+
+    catch_up._on_executed(executed(once_id(item), SAT_MORNING))
+
+    assert ledger.done("morning", at_colombo(18, 8))
+    assert catch_up.run_missed(SAT_MORNING + timedelta(minutes=10)) == []
+
+
+def test_a_run_that_reported_it_had_nothing_to_work_from_is_tried_again_but_only_three_times(tmp_path):
+    catch_up, _, _ = plan_for(tmp_path, ("morning", job, weekday_at(8)), succeeded=lambda job_id, result: False)
+    tried = 0
+    for minutes in range(0, 60, 10):
+        items = catch_up.run_missed(SAT_MORNING + timedelta(minutes=minutes))
+        for item in items:
+            tried += 1
+            catch_up._on_executed(executed(once_id(item), SAT_MORNING))  # it ends, not having done its work
+
+    assert tried == 3
+
+
+def test_a_run_the_scheduler_itself_is_running_late_is_left_alone(tmp_path):
+    catch_up, _, _ = plan_for(tmp_path, ("morning", job, weekday_at(8)))
+    catch_up._on_submitted(JobSubmissionEvent(EVENT_JOB_SUBMITTED, "morning", "default", [at_colombo(18, 8).astimezone(COLOMBO)]))
+
+    assert catch_up.run_missed(SAT_MORNING) == []  # it began at the moment it woke, and its end will record it
+
+
+def test_a_fire_time_this_fresh_is_left_to_the_scheduler(tmp_path):
+    catch_up, _, _ = plan_for(tmp_path, ("morning", job, weekday_at(8)))
+    just_after = at_colombo(18, 8) + timedelta(minutes=5)
+
+    assert catch_up.run_missed(just_after) == []
+    assert [item.job_id for item in catch_up.run_missed(just_after + timedelta(minutes=5))] == ["morning"]  # ten minutes on, it is not
+
+
+def test_a_run_made_up_while_running_is_held_when_it_is_late_as_at_startup(tmp_path):
+    held = {"policy": "no auto-approve"}
+    catch_up, _, _ = plan_for(tmp_path, ("morning", job, weekday_at(8)), hold=lambda func: held)
+
+    (item,) = catch_up.run_missed(SAT_MORNING)  # Friday 08:00 seen on Saturday 08:30: more than six hours late
+
+    assert item.late and item.kwargs["policy"] == "no auto-approve"
+
+
+def test_a_late_run_that_cannot_be_held_is_not_made_up_by_the_look_while_running_either(tmp_path):
+    catch_up, _, _ = plan_for(tmp_path, ("morning", job, weekday_at(8)), hold=lambda func: None)
+
+    assert catch_up.run_missed(SAT_MORNING) == []
+
+
+def test_a_look_that_raises_does_not_stop_the_next_one(tmp_path, monkeypatch):
+    catch_up, _, _ = plan_for(tmp_path, ("morning", job, weekday_at(8)))
+    monkeypatch.setattr(catch_up, "plan", lambda now=None: (_ for _ in ()).throw(RuntimeError("the ledger is locked")))
+
+    assert catch_up.run_missed(SAT_MORNING) == []
+
+
+def test_the_start_up_catch_up_counts_as_the_first_try(tmp_path):
+    catch_up, _, items = plan_for(tmp_path, ("morning", job, weekday_at(8)), succeeded=lambda job_id, result: False)
+    catch_up.schedule(items)  # what the start does
+    catch_up._on_executed(executed(once_id(items[0]), SAT_MORNING))
+
+    tried = 0
+    for minutes in range(0, 60, 10):
+        for item in catch_up.run_missed(SAT_MORNING + timedelta(minutes=minutes)):
+            tried += 1
+            catch_up._on_executed(executed(once_id(item), SAT_MORNING))
+
+    assert tried == 2  # three in all, the first at the start
+
+
+# --- P2: the timer and its switch ------------------------------------------------------------------------------------------------------------------
+
+
+def _scheduler_with_a_morning_job() -> BackgroundScheduler:
+    scheduler = BackgroundScheduler()
+    scheduler.add_job(job, trigger=weekday_at(8), id="morning")
+    return scheduler
+
+
+def test_enabling_catch_up_adds_the_timer_that_makes_up_what_the_scheduler_slept_through(tmp_path):
+    scheduler = _scheduler_with_a_morning_job()
+
+    report = p2.enable(scheduler, tmp_path / "x.db", now=ARMED, window=timedelta(hours=72), tick=timedelta(minutes=10))
+
+    timer = scheduler.get_job(p2.TICK_JOB_ID)
+    assert timer is not None and timer.trigger.interval == timedelta(minutes=10) and timer.misfire_grace_time == 6 * 3600
+    assert report.tick == timedelta(minutes=10)
+
+
+def test_the_timer_can_be_switched_off_and_catch_up_at_start_stays(tmp_path):
+    scheduler = _scheduler_with_a_morning_job()
+
+    report = p2.enable(scheduler, tmp_path / "x.db", now=ARMED, window=timedelta(hours=72), tick=None)
+
+    assert scheduler.get_job(p2.TICK_JOB_ID) is None and report.enabled and report.tick is None
+
+
+def test_with_catch_up_off_there_is_no_timer_either(tmp_path):
+    scheduler = _scheduler_with_a_morning_job()
+
+    p2.enable(scheduler, tmp_path / "x.db", now=ARMED, window=None, tick=timedelta(minutes=10))
+
+    assert scheduler.get_job(p2.TICK_JOB_ID) is None
+
+
+def test_the_timer_is_every_ten_minutes_unless_the_environment_says_otherwise(monkeypatch):
+    monkeypatch.delenv(p2.ENV_TICK_MINUTES, raising=False)
+    assert p2.tick_interval() == timedelta(minutes=10)
+    monkeypatch.setenv(p2.ENV_TICK_MINUTES, "5")
+    assert p2.tick_interval() == timedelta(minutes=5)
+    monkeypatch.setenv(p2.ENV_TICK_MINUTES, "0")
+    assert p2.tick_interval() is None
+
+
+@pytest.mark.parametrize("raw", ["often", "-3"])
+def test_an_unreadable_timer_setting_is_an_error_that_says_what_is_wrong(monkeypatch, raw):
+    monkeypatch.setenv(p2.ENV_TICK_MINUTES, raw)
+
+    with pytest.raises(ValueError, match=p2.ENV_TICK_MINUTES):
+        p2.tick_interval()

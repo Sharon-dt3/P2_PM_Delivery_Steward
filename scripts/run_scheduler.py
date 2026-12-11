@@ -391,6 +391,8 @@ def _print_catch_up(report) -> None:
         print(f"Catch-up: making up {item.job_id}, scheduled for {item.scheduled_for.isoformat()}{held}")
     if not report.items and not report.just_armed:
         print("Catch-up on startup: nothing was missed.")
+    if report.tick is not None:
+        print(f"Catch-up while running: every {report.tick.total_seconds() / 60:g} minutes it makes up a run it slept through (PM_CATCH_UP_TICK_MINUTES=0 turns this off).")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,9 @@ What P2 decides, because it is the only part that knows what its jobs do:
                         a Friday evening summary posted on its own on Saturday would be news about a day that is over. The weekly report is never sent, so it needs no hold.
   how far back          PM_CATCH_UP_HOURS (default 72, so a stop on Friday afternoon is made up on Monday morning); 0 turns catch-up off. Only the latest missed run of
                         each job is made up.
+  while it runs         every PM_CATCH_UP_TICK_MINUTES (default 10; 0 off) a running scheduler looks again and makes up what it was not awake to run: the machine slept through
+                        a fire time and woke with this process still alive, so there is no start to make it up at. The same rules apply, so a run more than six hours late waits for a
+                        person; a fire time is tried at most three times and never while a run of it is under way.
 
 The ledger is a table in the same database the jobs write to, so a scratch database (--db /tmp/x.db) is a scratch ledger.
 """
@@ -38,6 +41,9 @@ logger = logging.getLogger(__name__)
 
 ENV_HOURS = "PM_CATCH_UP_HOURS"
 DEFAULT_HOURS = 72
+ENV_TICK_MINUTES = "PM_CATCH_UP_TICK_MINUTES"
+DEFAULT_TICK_MINUTES = 10
+TICK_JOB_ID = "catch_up_tick"
 
 _DONE_STATUSES = {
     "pm:morning_brief:": {morning_brief_job.GENERATED, morning_brief_job.SKIPPED_NON_WORKING_DAY},
@@ -58,6 +64,18 @@ def lookback() -> timedelta | None:
     if hours < 0:
         raise ValueError(f"{ENV_HOURS} must not be negative; got {raw!r}")
     return timedelta(hours=hours) if hours else None
+
+
+def tick_interval() -> timedelta | None:
+    """How often a running scheduler looks for a missed run, from PM_CATCH_UP_TICK_MINUTES; None when it is 0 (off). A value that cannot be read is an error that says what is wrong."""
+    raw = (os.environ.get(ENV_TICK_MINUTES) or str(DEFAULT_TICK_MINUTES)).strip()
+    try:
+        minutes = float(raw)
+    except ValueError:
+        raise ValueError(f"{ENV_TICK_MINUTES} must be a number of minutes (0 turns the look while running off); got {raw!r}") from None
+    if minutes < 0:
+        raise ValueError(f"{ENV_TICK_MINUTES} must not be negative; got {raw!r}")
+    return timedelta(minutes=minutes) if minutes else None
 
 
 def succeeded(job_id: str, result: object) -> bool:
@@ -86,14 +104,20 @@ class CatchUpReport:
     armed_at: datetime | None = None
     just_armed: bool = False  # this start is the one that began the ledger: nothing earlier can be vouched for
     items: list[CatchUpItem] = field(default_factory=list)
+    tick: timedelta | None = None  # how often a running scheduler looks again for a missed run; None when it does not
 
 
 _FROM_ENVIRONMENT = object()
 
 
-def enable(scheduler, db_path: str | Path, *, now: datetime | None = None, window: timedelta | None | object = _FROM_ENVIRONMENT) -> CatchUpReport:
-    """Record every run that finishes, and queue the runs that were missed. Call once, after every job is added and before the scheduler starts."""
+def enable(
+    scheduler, db_path: str | Path, *, now: datetime | None = None, window: timedelta | None | object = _FROM_ENVIRONMENT,
+    tick: timedelta | None | object = _FROM_ENVIRONMENT,
+) -> CatchUpReport:
+    """Record every run that finishes, queue the runs that were missed, and (unless `tick` is off) add the timer by which a running scheduler makes up what it slept
+    through. Call once, after every job is added and before the scheduler starts."""
     window = lookback() if window is _FROM_ENVIRONMENT else window
+    tick = tick_interval() if tick is _FROM_ENVIRONMENT else tick
     if window is None:
         return CatchUpReport(enabled=False)
     now = now or datetime.now(timezone.utc)
@@ -105,7 +129,12 @@ def enable(scheduler, db_path: str | Path, *, now: datetime | None = None, windo
     catch_up.schedule(items)
     for item in items:
         logger.warning("catch_up job=%s scheduled_for=%s late=%s", item.job_id, item.scheduled_for.isoformat(), item.late)
-    return CatchUpReport(enabled=True, armed_at=ledger.armed_at, just_armed=not existed, items=items)
+    if tick is not None:
+        scheduler.add_job(
+            catch_up.run_missed, "interval", seconds=tick.total_seconds(), id=TICK_JOB_ID, coalesce=True, max_instances=1,
+            misfire_grace_time=6 * 3600,  # after a sleep it looks at once, not at the next interval
+        )
+    return CatchUpReport(enabled=True, armed_at=ledger.armed_at, just_armed=not existed, items=items, tick=tick)
 
 
 def ledger_for(db_path: str | Path, *, now: datetime | None = None) -> RunLedger | None:
