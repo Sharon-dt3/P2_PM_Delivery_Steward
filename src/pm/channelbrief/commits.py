@@ -4,7 +4,7 @@ Off unless PM_CHANNEL_REPOS says which repositories belong to a channel, e.g.
     PM_CHANNEL_REPOS="p1-agent-test=/path/to/P2_PM_Delivery_Steward,/path/to/P3_Agents;Teams-agent-test="
 (channels split by `;`, a channel's repositories by `,`, the channel by its display name or id). A channel with none configured has no commit
 sections at all. A repository may also be written "github:Owner/name", and is then fetched from GitHub first; PM_COMMIT_AUTHORS says whose commits are
-listed, and under which member's name (both p1.reporting.commit_history, shared with P1's digest). Read-only, through pm.adapters.code_host_git; a repository that cannot be read leaves the sections out and says so in the audit,
+listed, and under which member's name (pm.channelbrief.commit_history). Read-only, through pm.adapters.code_host_git; a repository that cannot be read leaves the sections out and says so in the audit,
 and never takes the brief down.
 
 A commit "names an item" when its message holds a tracker item id (PM-031). Whether that item exists is checked against the tracker: a commit that
@@ -20,11 +20,10 @@ from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from p1.reporting.commit_history import people, readable
-
 from pm.adapters.code_host_git import CodeHostGit, NotAGitRepository
 from pm.adapters.tracker import ItemNotFoundError
 from pm.adapters.tracker_factory import get_tracker
+from pm.channelbrief.commit_history import people, readable
 from pm.item_keys import item_keys_of
 from pm.state.moments import parse_moment
 

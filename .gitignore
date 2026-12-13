@@ -12,6 +12,8 @@ data/*.jsonl
 data/risk_log_azure_devops.csv
 data/risk_log_jira.csv
 data/backups/
+# Commit-only copies of GitHub repositories, fetched for the channel briefs
+data/commit_history/
 /outcomes/
 .env
 

@@ -94,6 +94,10 @@ the same day in the evening, in the channel's own timezone), read from the liste
 PM_CHANNEL_REPOS="p1-agent-test=/path/to/P2_PM_Delivery_Steward,/path/to/P3_Agents"
 ```
 
+A repository may instead be written `github:Owner/name`. It is then fetched from GitHub first, as commit history only (no file contents), into
+`data/commit_history/`, with the machine's own git sign-in; one that cannot be fetched is read as last fetched and the audit says `stale`.
+`PM_COMMIT_AUTHORS="Member Name=git name|another git name;..."` lists only those people's commits, each under the member's name.
+
 Channels split by `;`, a channel's repositories by `,`, the channel by display name or id. A channel with none configured has no commit sections.
 One section, **Commits on <date>**: each author's commits under their name (20 each, the rest counted), from any branch of those repositories. Every
 line has the short hash, the subject, the repository, whether it names a tracker item (see `docs/commit_convention.md`), and a `[source]` link to the

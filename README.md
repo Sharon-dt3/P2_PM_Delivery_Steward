@@ -211,7 +211,8 @@ Names only; values live in `.env` (see `.env.example`). Jobs that message people
 | `PM_JIRA_TIMEZONE`, `PM_JIRA_STATUS_MAP` | Timezone for dates; path of the status table |
 | `PM_ITEM_KEY_PATTERN` | Replaces the general id shape when the tracker's projects are not known |
 | `PM_CHANNEL_BRIEFS` | Channels that get the morning and evening posts |
-| `PM_CHANNEL_REPOS` | Local git repositories per channel, for commits |
+| `PM_CHANNEL_REPOS` | Git repositories per channel for commits: folders, or `github:Owner/name` |
+| `PM_COMMIT_AUTHORS` | Whose commits are listed, and under which member's name |
 | `PM_TRACKER_DELTA`, `PM_RISK_GAPS`, `PM_WEEKLY_REPORT`, `PM_WEEKLY_REPORT_AT` | Switch on the tracker-changes, gap-detection and weekly jobs, and the weekly time |
 | `PM_RISK_PROMOTION_THRESHOLD_DAYS` | Overrides `config/risk_promotion.yaml` |
 | `PM_COMMITMENT_FOLLOWUP` | Commitment follow-up (off unless `1`) |
