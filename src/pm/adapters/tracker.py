@@ -149,6 +149,9 @@ class Tracker(ABC):
     not a passthrough for whatever a real tracker product's API happens
     to expose."""
 
+    writable: bool = True
+    """False for a tracker that is only read: nothing that would change it is proposed, because approving it could only fail."""
+
     @abstractmethod
     def list_items(self, item_filter: ItemFilter | None = None) -> list[TrackerItem]: ...
 

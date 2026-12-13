@@ -24,6 +24,9 @@ Nothing here writes to the tracker or the risk log. The two proposals are decide
 batch writes its entries to the risk log (pm.approval.risk_apply); approving the tracker batch writes its items and
 comments to the tracker (pm.approval.tracker_apply).
 
+A tracker that is only read (Jira and Azure DevOps here) gets no tracker batch: approving one could only fail. Its lines are
+skipped with that reason; the risk batch is made as usual.
+
 A record that was not cleared (the scope/consent flag not true), or is not the published schema, is refused by pm.channel.record
 before anything is planned: zero proposals, and one row in the audit log saying why.
 
@@ -83,6 +86,7 @@ class TrackerView:
     risks: tuple[RiskFacts, ...] = ()
     sprints: tuple[SprintFacts, ...] = ()
     keys: ItemKeys = SHAPE_ONLY  # how the tracker writes an item id, to find the ids a line names
+    writable: bool = True  # False: the tracker is only read, so no change to it is proposed
 
     @classmethod
     def from_adapters(cls, tracker, risk_log) -> TrackerView:
@@ -91,6 +95,7 @@ class TrackerView:
             risks=tuple(RiskFacts(r.id, r.related_item_id, r.status) for r in risk_log.list_risks()),
             sprints=tuple(SprintFacts(s.id, s.start_date, s.end_date) for s in tracker.list_sprints()),
             keys=item_keys_of(tracker),
+            writable=tracker.writable,
         )
 
     def sprint_covering(self, day: str) -> str | None:
@@ -223,6 +228,10 @@ def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
                 })
             else:
                 skip(TRACKER_SET, line, "names no tracker item")
+    if not view.writable:
+        plan.skipped += [{"set": TRACKER_SET, "message_id": i["reference"]["message_id"], "section": i["reference"]["section"],
+                          "reason": "the tracker is read-only here, so no change to it is proposed"} for i in plan.tracker_items]
+        plan.tracker_items = []
     return plan
 
 

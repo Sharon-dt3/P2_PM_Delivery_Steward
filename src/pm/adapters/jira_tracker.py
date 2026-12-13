@@ -148,6 +148,8 @@ def adf_text(node: Any) -> str:
 
 
 class JiraTracker(Tracker):
+    writable = False
+
     def __init__(
         self,
         settings: JiraTrackerSettings,

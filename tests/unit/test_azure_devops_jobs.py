@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import datetime, time, timezone
 
 import pytest
@@ -140,7 +141,7 @@ def test_every_job_only_reads_azure_devops(azure_devops, seeded_db_path):
     assert {r.url.path.rsplit("/", 1)[-1] for r in azure_devops.requests if r.method == "POST"} == {"wiql", "workitemsbatch"}
 
 
-def test_an_approved_batch_that_would_write_to_azure_devops_is_refused_and_nothing_is_sent(azure_devops, seeded_db_path, tmp_path):
+def test_no_batch_is_proposed_for_azure_devops_and_one_left_from_before_is_refused_on_approval(azure_devops, seeded_db_path, tmp_path):
     record = {
         "schema_version": "1.0", "channel_id": CHANNEL, "channel_display_name": "Azure channel", "date": "2026-09-16", "allowlisted": True, "roster": [],
         "generated_at": "2026-09-16T11:30:00+00:00", "participation": [], "decisions": [], "questions": [], "blockers": [],
@@ -149,7 +150,8 @@ def test_an_approved_batch_that_would_write_to_azure_devops_is_refused_and_nothi
     path = tmp_path / "record.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     view = TrackerView.from_adapters(tracker_factory.get_tracker(db_path=seeded_db_path), RiskLogMock(db_path=seeded_db_path))
-    proposal_id = consume(path, view, db_path=seeded_db_path).tracker.proposal_id
+    assert consume(path, view, db_path=seeded_db_path).tracker.proposal_id is None  # it is only read: nothing is proposed
+    proposal_id = consume(path, replace(view, writable=True), db_path=seeded_db_path).tracker.proposal_id  # one made before that rule
     asked_before = len(azure_devops.requests)
 
     result = service.approve_and_send(proposal_id, approver_id="sharon.silva", policy=MANUAL, db_path=seeded_db_path)

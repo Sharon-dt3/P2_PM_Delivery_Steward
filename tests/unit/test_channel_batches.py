@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from spine.approval.proposals import PENDING, REJECTED, ProposalStore
 
+from pm.adapters.azure_devops_tracker import AzureDevOpsTracker
+from pm.adapters.jira_tracker import JiraTracker
 from pm.adapters.risk_log import RiskLogMock
 from pm.adapters.tracker import TrackerMock
 from pm.approval import service
@@ -211,6 +214,20 @@ def test_consuming_a_record_proposes_two_batches_and_writes_nothing_else(world):
     assert tracker.original_model_output["items"] == tracker.payload["items"]  # what was proposed, kept as it was
     after = _counts(world.db)
     assert {k: after[k] - before[k] for k in after} == {"items": 0, "comments": 0, "risks": 0, "proposals": 2, "commitments": 0}
+
+
+def test_a_tracker_that_is_only_read_gets_no_tracker_batch_and_the_risk_batch_is_made_as_usual(world):
+    result = consume(world.file(), replace(world.view, writable=False), db_path=world.db)
+
+    assert (result.tracker.proposal_id, result.tracker.items) == (None, 0)
+    risk = ProposalStore(world.db).get(result.risk.proposal_id)
+    assert risk.status == PENDING and len(risk.payload["items"]) == 2
+    reasons = [s["reason"] for s in result.skipped if s["set"] == "tracker"]
+    assert reasons.count("the tracker is read-only here, so no change to it is proposed") == 5
+
+
+def test_the_real_trackers_are_only_read_and_the_local_one_is_written():
+    assert (JiraTracker.writable, AzureDevOpsTracker.writable, TrackerMock.writable) == (False, False, True)
 
 
 def test_approving_the_tracker_batch_writes_to_the_tracker_and_nowhere_else(world):
