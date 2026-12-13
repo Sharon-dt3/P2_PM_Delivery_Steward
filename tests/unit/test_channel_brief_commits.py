@@ -92,7 +92,7 @@ def test_a_commit_naming_a_real_item_is_linked_one_naming_a_missing_item_says_so
     assert [(c.item_ref, c.item_known) for c in lines] == [("PM-031", True), ("PM-999", False), (None, None), (None, None)]
 
 
-def test_the_brief_has_two_commit_sections_with_what_each_commit_says_and_names(seeded_db_path, tmp_path):
+def test_the_brief_lists_the_days_commits_by_author_with_what_each_says_and_names(seeded_db_path, tmp_path):
     TrackerMock(db_path=seeded_db_path).create_item(TrackerItem(id="PM-031", title="Real", status="blocked", sprint_id="sprint-13", created_at="2026-10-07"))
     repo = make_repo(tmp_path / "r", [("PM-031: fix the thing", "2026-10-08T09:00:00+00:00"), ("PM-999: ghost", "2026-10-08T10:00:00+00:00"),
                                       ("chore: bump the CI image", "2026-10-08T11:00:00+00:00")])
@@ -100,10 +100,11 @@ def test_the_brief_has_two_commit_sections_with_what_each_commit_says_and_names(
     content = render_content(facts(seeded_db_path, tmp_path, [repo]))
 
     assert "Commits are read from the project's git history, as written." in content
-    assert "## Commits with no item reference (1)\n- " in content and ": chore: bump the CI image (Ada Lovelace, 2026-10-08)" in content
-    assert "## Commits that name an item (2)" in content
-    assert ": PM-031: fix the thing (Ada Lovelace, 2026-10-08; names PM-031)" in content
-    assert ": PM-999: ghost (Ada Lovelace, 2026-10-08; names PM-999, which is not in the tracker)" in content
+    assert "## Commits on 2026-10-08 (3; 1 name no item)\n**Ada Lovelace** (3)\n- " in content
+    assert ": chore: bump the CI image (r)" in content
+    assert ": PM-031: fix the thing (r; names PM-031)" in content
+    assert ": PM-999: ghost (r; names PM-999, which is not in the tracker)" in content
+    assert "[source]" not in content.split("## Commits on")[1]  # nothing is pushed anywhere, so nothing is linked
 
 
 def test_with_no_repositories_configured_the_brief_has_no_commit_sections_at_all(seeded_db_path, tmp_path):
@@ -131,7 +132,7 @@ def test_a_long_commit_list_is_cut_to_the_limit_with_a_count_and_every_commit_is
 
     content = render_content(result)
 
-    assert "## Commits with no item reference (4)" in content and "- and 2 more" in content.split("## Commits with no item reference")[1]
+    assert "## Commits on 2026-10-08 (4; 4 name no item)" in content and "- and 2 more" in content.split("## Commits on")[1]
     assert [e["text"][9:] for e in evidence_lines(result) if e["section"] == "commit:unreferenced"] == ["change 1", "change 2", "change 3", "change 4"]
     assert "Commits" in render_message(result)
 
@@ -155,7 +156,7 @@ def test_the_job_reads_the_channels_configured_repositories_and_the_posted_propo
                                        publisher=None, policy=None)
 
     content = ProposalStore(seeded_db_path).get(result.proposal_id).payload["content"]
-    assert "chore: bump the CI image (Ada Lovelace, 2026-10-08)" in content
+    assert "**Ada Lovelace** (1)" in content and "chore: bump the CI image (r)" in content
 
 
 def test_a_commit_names_an_item_only_by_the_ids_of_the_trackers_projects(seeded_db_path, tmp_path):
@@ -165,3 +166,39 @@ def test_a_commit_names_an_item_only_by_the_ids_of_the_trackers_projects(seeded_
 
     assert word == "ok" and [(c.subject, c.item_ref, c.item_known) for c in lines] == [
         ("fix UTF-8 handling, see PM-016", "PM-016", True), ("ISO-8601 dates", None, None)]
+
+
+def pushed_to(repo, remote, url, ref="refs/remotes/{remote}/main", sha="HEAD"):
+    """What a fetch or a push leaves behind: the remote, and its record of a branch holding `sha`."""
+    subprocess.run(["git", "-C", str(repo), "remote", "add", remote, url], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "update-ref", ref.format(remote=remote), sha], check=True, capture_output=True)
+
+
+def test_each_pushed_commit_links_to_its_page_and_the_organisations_copy_is_preferred(seeded_db_path, tmp_path):
+    repo = make_repo(tmp_path / "r", [("first", "2026-10-08T09:00:00+00:00"), ("second", "2026-10-08T10:00:00+00:00")])
+    pushed_to(repo, "origin", "https://someone:secret@github.com/me/thing.git")
+    pushed_to(repo, "dt3org", "git@github.com:Org/thing-agent.git", sha="HEAD~1")  # only the first is there
+
+    result = facts(seeded_db_path, tmp_path, [repo])
+    content = render_content(result)
+
+    first, second = result.commits
+    assert first.url.startswith("https://github.com/Org/thing-agent/commit/") and len(first.url.rsplit("/", 1)[1]) == 40
+    assert second.url.startswith("https://github.com/me/thing/commit/")
+    assert f"- {first.sha}: first (thing-agent) ([source]({first.url}))" in content
+    assert f"- {second.sha}: second (thing) ([source]({second.url}))" in content  # named as the link is
+    assert "secret" not in content
+
+
+def test_commits_on_another_branch_are_listed_and_a_subject_cannot_disguise_a_link(seeded_db_path, tmp_path):
+    repo = make_repo(tmp_path / "r", [("on main", "2026-10-08T09:00:00+00:00")])
+    env = {**os.environ, "GIT_AUTHOR_NAME": "Bob", "GIT_AUTHOR_EMAIL": "b@example.test", "GIT_COMMITTER_NAME": "Bob",
+           "GIT_COMMITTER_EMAIL": "b@example.test", "GIT_AUTHOR_DATE": "2026-10-08T10:00:00+00:00", "GIT_COMMITTER_DATE": "2026-10-08T10:00:00+00:00"}
+    for args in (["checkout", "-q", "-b", "side"], ["commit", "-q", "--allow-empty", "-m", "see [the doc](http://bad.example)"],
+                 ["checkout", "-q", "-"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
+
+    content = render_content(facts(seeded_db_path, tmp_path, [repo]))
+
+    assert "**Ada Lovelace** (1)" in content and "**Bob** (1)" in content
+    assert "see [the doc] (http://bad.example)" in content and "](http://bad.example)" not in content

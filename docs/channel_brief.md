@@ -95,9 +95,11 @@ PM_CHANNEL_REPOS="p1-agent-test=/path/to/P2_PM_Delivery_Steward,/path/to/P3_Agen
 ```
 
 Channels split by `;`, a channel's repositories by `,`, the channel by display name or id. A channel with none configured has no commit sections.
-Two sections: **Commits with no item reference** and **Commits that name an item** (with whether the tracker has that item). See
-`docs/commit_convention.md` for how a commit names an item. A repository that cannot be read leaves the sections out and the audit says `unreadable`;
-the brief is still made. Subjects are shown exactly as written, so anything in a commit subject is visible to the channel.
+One section, **Commits on <date>**: each author's commits under their name (20 each, the rest counted), from any branch of those repositories. Every
+line has the short hash, the subject, the repository, whether it names a tracker item (see `docs/commit_convention.md`), and a `[source]` link to the
+commit on GitHub. The link goes to the `dt3org` remote when it holds the commit, else `origin`; a commit that is not pushed has no link. A repository
+that cannot be read leaves the section out and the audit says `unreadable`; the brief is still made. Subjects are shown as written (a Markdown link in
+one is defused), so anything in a commit subject is visible to the channel.
 
 ## Automatic end to end
 

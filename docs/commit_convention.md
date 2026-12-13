@@ -20,5 +20,5 @@ PM-031: show the unassigned list in the morning brief
 ## Where it shows up
 
 - The sample-project morning brief: "Commits with no item reference" (computed from the seeded commit fixture).
-- A real channel's brief, when repositories are configured for it with `PM_CHANNEL_REPOS` (see `docs/channel_brief.md`): the day's commits in two
-  sections, "Commits with no item reference" and "Commits that name an item". Read-only (`git log`); nothing is fetched or written.
+- A real channel's brief, when repositories are configured for it with `PM_CHANNEL_REPOS` (see `docs/channel_brief.md`): the day's commits by
+  author, each linked to GitHub, saying which item it names; the heading counts those that name none. Read-only; nothing is fetched or written.

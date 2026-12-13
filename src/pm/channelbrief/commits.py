@@ -38,6 +38,8 @@ class CommitLine:
     day: str  # the calendar date in the channel's timezone
     item_ref: str | None  # the tracker item id the message names, or None
     item_known: bool | None  # whether the tracker has that item; None when no item is named
+    repo: str = ""  # the repository's name on GitHub, else its folder's
+    url: str | None = None  # the commit's page on GitHub; None when it is not pushed anywhere with one
 
 
 def repos_for(channel_name: str, channel_id: str) -> list[Path]:
@@ -51,20 +53,30 @@ def repos_for(channel_name: str, channel_id: str) -> list[Path]:
 
 
 def commit_lines(repos: list[Path], *, day: date, timezone: str, db_path) -> tuple[tuple[CommitLine, ...], str]:
-    """The commits made on `day` (the channel's calendar day) in these repositories, oldest first, and a word for the audit: ok | unreadable."""
+    """The commits made on `day` (the channel's calendar day), on any branch of these repositories, oldest first, and a word for the audit: ok |
+    unreadable."""
     if not repos:
         return (), "off"
     tracker = get_tracker(db_path=db_path)
+    zone = ZoneInfo(timezone)
+    keys = item_keys_of(tracker)
+    found = []
     try:
-        commits = CodeHostGit(repos, item_keys_of(tracker)).list_commits()
+        for repo in repos:
+            host = CodeHostGit([repo], keys, all_branches=True)
+            today = [c for c in host.list_commits() if parse_moment(c.committed_at).astimezone(zone).date() == day]
+            if not today:
+                continue
+            remotes = host.web_address(repo)
+            name = next(iter(remotes.values())).rsplit("/", 1)[-1] if remotes else Path(repo).expanduser().resolve().name
+            for c in today:
+                url = host.commit_url(repo, c.sha, remotes)
+                found.append((c, url.split("/")[-3] if url else name, url))  # named as its link is
     except NotAGitRepository as exc:
         logger.warning("channel_brief_commits_unreadable error=%s", exc)
         return (), "unreadable"
-    zone = ZoneInfo(timezone)
     lines = []
-    for c in commits:
-        if parse_moment(c.committed_at).astimezone(zone).date() != day:
-            continue
+    for c, repo_name, url in sorted(found, key=lambda each: (parse_moment(each[0].committed_at), each[0].sha)):
         known = None
         if c.item_ref:
             try:
@@ -72,5 +84,6 @@ def commit_lines(repos: list[Path], *, day: date, timezone: str, db_path) -> tup
                 known = True
             except ItemNotFoundError:
                 known = False
-        lines.append(CommitLine(c.sha[:7], c.message.splitlines()[0] if c.message else "", c.author_id, day.isoformat(), c.item_ref, known))
+        subject = c.message.splitlines()[0] if c.message else ""
+        lines.append(CommitLine(c.sha[:7], subject, c.author_id, day.isoformat(), c.item_ref, known, repo_name, url))
     return tuple(lines), "ok"

@@ -10,11 +10,13 @@ Long sections are cut at LINES_PER_SECTION and say how many more there are; noth
 from __future__ import annotations
 
 import os
+import re
 
 from pm.approval.proposals import format_brief_message, format_summary_message
 from pm.channelbrief.facts import MORNING, ChannelBriefFacts, Line
 
 LINES_PER_SECTION = 5
+COMMITS_PER_AUTHOR = 20  # a busy day has dozens; the same setting that changes the other limit changes this
 ENV_LINES = "PM_CHANNEL_BRIEF_LINES"
 TITLES = {"blockers": "Blockers", "decisions": "Decisions", "updates": "Updates", "questions": "Open questions"}
 PROMISE_STATE = {
@@ -25,9 +27,9 @@ PROMISE_STATE = {
 }
 
 
-def _limit() -> int:
+def _limit(default: int = LINES_PER_SECTION) -> int:
     raw = (os.environ.get(ENV_LINES) or "").strip()
-    return int(raw) if raw.isdigit() and int(raw) > 0 else LINES_PER_SECTION
+    return int(raw) if raw.isdigit() and int(raw) > 0 else default
 
 
 def _who(line: Line) -> str:
@@ -56,6 +58,33 @@ def _line(group: list[Line]) -> str:
 
 def _days(n: int) -> str:
     return "1 day" if n == 1 else f"{n} days"
+
+
+def _plain(text: str) -> str:
+    """Words from git, shown as they are but unable to make a disguised link: "[words](url)" becomes "[words] (url)"."""
+    return re.sub(r"\]\s*\(", "] (", text)
+
+
+def _commit_section(commits) -> list[str]:
+    """The day's commits, each author's under their name, each with a link to it on GitHub."""
+    by_author: dict[str, list] = {}
+    for c in commits:
+        by_author.setdefault(c.author, []).append(c)
+    unnamed = sum(1 for c in commits if c.item_ref is None)
+    limit = _limit(COMMITS_PER_AUTHOR)
+    out = ["", f"## Commits on {commits[0].day} ({len(commits)}; {unnamed} name no item)"]
+    for author, mine in sorted(by_author.items(), key=lambda pair: pair[0].casefold()):
+        out.append(f"**{_plain(author)}** ({len(mine)})")
+        for c in mine[:limit]:
+            note = ""
+            if c.item_ref is not None:
+                note = f"; names {c.item_ref}" if c.item_known else f"; names {c.item_ref}, which is not in the tracker"
+            source = f" ([source]({c.url}))" if c.url else ""
+            where = f"{c.repo}{note}" if c.repo else note.removeprefix("; ")
+            out.append(f"- {c.sha}: {_plain(c.subject)} ({where}){source}")
+        if len(mine) > limit:
+            out.append(f"- and {len(mine) - limit} more")
+    return out
 
 
 def render_content(facts: ChannelBriefFacts) -> str:
@@ -100,20 +129,8 @@ def render_content(facts: ChannelBriefFacts) -> str:
         if len(facts.unassigned) > limit:
             out.append(f"- and {len(facts.unassigned) - limit} more")
 
-    unlinked = [c for c in facts.commits if c.item_ref is None]
-    linked = [c for c in facts.commits if c.item_ref is not None]
-    if unlinked:
-        out += ["", f"## Commits with no item reference ({len(unlinked)})"]
-        out += [f"- {c.sha}: {c.subject} ({c.author}, {c.day})" for c in unlinked[:limit]]
-        if len(unlinked) > limit:
-            out.append(f"- and {len(unlinked) - limit} more")
-    if linked:
-        out += ["", f"## Commits that name an item ({len(linked)})"]
-        for c in linked[:limit]:
-            names = f"names {c.item_ref}" if c.item_known else f"names {c.item_ref}, which is not in the tracker"
-            out.append(f"- {c.sha}: {c.subject} ({c.author}, {c.day}; {names})")
-        if len(linked) > limit:
-            out.append(f"- and {len(linked) - limit} more")
+    if facts.commits:
+        out += _commit_section(facts.commits)
 
     if facts.silent:
         out += ["", "## No say that day"]
