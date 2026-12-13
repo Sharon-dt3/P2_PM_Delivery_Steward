@@ -12,6 +12,9 @@ The facts are the morning brief's own (pm.reporting.facts), fed with the tracker
 The brief is about work in hand, so it covers the items of the sprint(s) running on the day, plus anything blocked in the same projects. A tracker with
 thousands of open items would otherwise make a message nobody reads. PM_MORNING_BRIEF_PROJECTS narrows it to named projects. With no sprint running there
 is nothing to report, and it says so instead of listing everything.
+
+Across several projects (Jira: every project the account can browse) a sprint is not the measure, because most may have none running: work in hand is
+then also whatever is blocked, under way or just finished, and the morning brief is written project by project (pm.channelbrief.by_project).
 """
 
 from __future__ import annotations
@@ -24,8 +27,11 @@ from zoneinfo import ZoneInfo
 
 from pm.adapters.risk_log import RiskLogMock
 from pm.adapters.tracker_factory import get_tracker, tracker_kind
+from pm.channelbrief.by_project import in_view, render_by_project, spans_projects
 from pm.channelbrief.tracker_render import (
+    Ticket,
     change_evidence_lines,
+    entry_lines,
     evidence_lines,
     render_tracker_changes,
     render_tracker_facts,
@@ -77,20 +83,33 @@ def _is_about_a_ticket_in_view(risk, known: set[str], projects: frozenset[str]) 
     return bool(ticket) and ticket in known and (not projects or _project(ticket) in projects)
 
 
-def in_hand(snapshot: ProjectSnapshot, projects: frozenset[str]) -> ProjectSnapshot:
-    """The snapshot cut down to the work in hand on its own day. Raises NoTrackerBrief when no sprint of the wanted projects is running."""
-    day = datetime.fromisoformat(snapshot.taken_at).astimezone(ZoneInfo(snapshot.timezone)).date().isoformat()
-    running = {sprint.id for sprint in snapshot.sprints if sprint.start_date <= day <= sprint.end_date}
-    wanted = [item for item in snapshot.items if not projects or _project(item.id) in projects]
-    in_sprint = [item for item in wanted if item.sprint_id in running]
-    if not in_sprint:
-        where = f" in {', '.join(sorted(projects))}" if projects else ""
-        raise NoTrackerBrief(f"no sprint is running on {day}{where}")
+def _day(snapshot: ProjectSnapshot):
+    return datetime.fromisoformat(snapshot.taken_at).astimezone(ZoneInfo(snapshot.timezone)).date()
 
-    keys = {_project(item.id) for item in in_sprint}
-    items = in_sprint + [item for item in wanted if item.status == "blocked" and item.sprint_id not in running and _project(item.id) in keys]
+
+def _wanted(snapshot: ProjectSnapshot, projects: frozenset[str]) -> list:
+    return [item for item in snapshot.items if not projects or _project(item.id) in projects]
+
+
+def in_hand(snapshot: ProjectSnapshot, projects: frozenset[str]) -> ProjectSnapshot:
+    """The snapshot cut down to the work in hand on its own day. Raises NoTrackerBrief when there is none: within one project, when no sprint is running."""
+    today = _day(snapshot)
+    day = today.isoformat()
+    running = {sprint.id for sprint in snapshot.sprints if sprint.start_date <= day <= sprint.end_date}
+    wanted = _wanted(snapshot, projects)
+    where = f" in {', '.join(sorted(projects))}" if projects else ""
+    if spans_projects(wanted):
+        items = [item for item in wanted if in_view(item, today, running)]
+        if not items:
+            raise NoTrackerBrief(f"nothing is in hand on {day}{where}")
+    else:
+        in_sprint = [item for item in wanted if item.sprint_id in running]
+        if not in_sprint:
+            raise NoTrackerBrief(f"no sprint is running on {day}{where}")
+        keys = {_project(item.id) for item in in_sprint}
+        items = in_sprint + [item for item in wanted if item.status == "blocked" and item.sprint_id not in running and _project(item.id) in keys]
     known = {item.id for item in snapshot.items}  # every ticket the tracker holds, not only those in a sprint running today
-    sprint_ids = {item.sprint_id for item in in_sprint}
+    sprint_ids = {item.sprint_id for item in items if item.sprint_id in running}
     owners = {item.assignee_id for item in items}
     return snapshot.model_copy(update={
         "items": items,
@@ -136,12 +155,20 @@ def _reading(make) -> TrackerSection:
 def tracker_section(moment: datetime, timezone_name: str, *, db_path: str | Path = DEFAULT_DB_PATH) -> TrackerSection:
     """Where the work stands, for a morning brief. Raises NoTrackerBrief when there is nothing to report or the tracker cannot be read."""
     def make(name: str) -> TrackerSection:
-        snapshot = tracker_snapshot(moment, timezone_name, db_path=db_path, projects=configured_projects())
+        projects = configured_projects()
+        everything = _snapshot(moment, timezone_name, db_path)
+        snapshot = in_hand(everything, projects)
         facts = compute_morning_brief_facts(snapshot)
+        item_ids = tuple(item.id for item in snapshot.items)
+        wanted = _wanted(everything, projects)
+        if spans_projects(wanted):
+            risks = [Ticket(b.risk_id, b.title, f"{b.severity}, {b.related_item_id}" if b.related_item_id else b.severity) for b in facts.blockers]
+            content, found = render_by_project(everything.model_copy(update={"items": wanted}), _day(everything), risks, name)
+            return TrackerSection(name, content, entry_lines(found), item_ids)
         done = _delivered_by_nobody(snapshot, facts.delivered_since)
         return TrackerSection(
             name, render_tracker_facts(facts, name, delivered_by_nobody=done), evidence_lines(facts, delivered_by_nobody=done),
-            tuple(item.id for item in snapshot.items),
+            item_ids,
         )
 
     return _reading(make)
@@ -171,8 +198,9 @@ def tracker_changes_section(
         delta = compute_delta(before, after, get_tracker(db_path=db_path))
         facts = compute_end_of_day_facts(delta, before, after, morning_source="reconstructed")
         sprint = compute_morning_brief_facts(now_in_hand).sprint
+        scope = "Across all projects." if spans_projects(_wanted(evening, projects)) else None
         return TrackerSection(
-            name, render_tracker_changes(facts, sprint, name, since=since.strftime("%H:%M")), change_evidence_lines(facts),
+            name, render_tracker_changes(facts, sprint, name, since=since.strftime("%H:%M"), scope=scope), change_evidence_lines(facts),
             tuple(facts.changed_ids), has_news=bool(facts.changed_ids),
         )
 

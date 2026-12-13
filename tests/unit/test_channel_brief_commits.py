@@ -12,15 +12,22 @@ import subprocess
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from pm.adapters.tracker import TrackerItem, TrackerMock
 from pm.channel.record import record_file
-from pm.channelbrief.commits import ENV_REPOS, commit_lines, repos_for
+from pm.channelbrief.commits import ENV_AUTHORS, ENV_REPOS, commit_lines, repos_for
 from pm.channelbrief.facts import MORNING, compute_channel_brief_facts
 from pm.channelbrief.render import evidence_lines, render_content, render_message
 
 CHANNEL = "19:real-channel@thread.tacv2"
 NAME = "real-channel"
 TZ = "Asia/Colombo"
+
+
+@pytest.fixture(autouse=True)
+def _nobody_named(monkeypatch):
+    monkeypatch.delenv(ENV_AUTHORS, raising=False)
 
 
 def _git(repo: Path, *args: str, when: str | None = None, author: str = "Ada Lovelace") -> None:
@@ -202,3 +209,16 @@ def test_commits_on_another_branch_are_listed_and_a_subject_cannot_disguise_a_li
 
     assert "**Ada Lovelace** (1)" in content and "**Bob** (1)" in content
     assert "see [the doc] (http://bad.example)" in content and "](http://bad.example)" not in content
+
+
+def test_with_members_named_only_their_commits_are_listed_once_and_under_their_names(seeded_db_path, tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "r", [("mine", "2026-10-08T05:00:00+00:00")])
+    (repo / "other").write_text("x")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "not mine", when="2026-10-08T06:00:00+00:00", author="Somebody Else")
+    subprocess.run(["git", "clone", "-q", str(repo), str(tmp_path / "copy")], check=True, capture_output=True)
+    monkeypatch.setenv(ENV_AUTHORS, "Ada King=ada lovelace")
+
+    lines, state = commit_lines([repo, tmp_path / "copy"], day=date(2026, 10, 8), timezone=TZ, db_path=seeded_db_path)
+
+    assert state == "ok" and [(c.subject, c.author) for c in lines] == [("mine", "Ada King")]

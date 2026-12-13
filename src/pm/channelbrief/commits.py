@@ -3,7 +3,8 @@
 Off unless PM_CHANNEL_REPOS says which repositories belong to a channel, e.g.
     PM_CHANNEL_REPOS="p1-agent-test=/path/to/P2_PM_Delivery_Steward,/path/to/P3_Agents;Teams-agent-test="
 (channels split by `;`, a channel's repositories by `,`, the channel by its display name or id). A channel with none configured has no commit
-sections at all. Read-only, through pm.adapters.code_host_git; a repository that cannot be read leaves the sections out and says so in the audit,
+sections at all. A repository may also be written "github:Owner/name", and is then fetched from GitHub first; PM_COMMIT_AUTHORS says whose commits are
+listed, and under which member's name (both p1.reporting.commit_history, shared with P1's digest). Read-only, through pm.adapters.code_host_git; a repository that cannot be read leaves the sections out and says so in the audit,
 and never takes the brief down.
 
 A commit "names an item" when its message holds a tracker item id (PM-031). Whether that item exists is checked against the tracker: a commit that
@@ -19,6 +20,8 @@ from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from p1.reporting.commit_history import people, readable
+
 from pm.adapters.code_host_git import CodeHostGit, NotAGitRepository
 from pm.adapters.tracker import ItemNotFoundError
 from pm.adapters.tracker_factory import get_tracker
@@ -28,6 +31,7 @@ from pm.state.moments import parse_moment
 logger = logging.getLogger(__name__)
 
 ENV_REPOS = "PM_CHANNEL_REPOS"
+ENV_AUTHORS = "PM_COMMIT_AUTHORS"
 
 
 @dataclass(frozen=True)
@@ -54,17 +58,22 @@ def repos_for(channel_name: str, channel_id: str) -> list[Path]:
 
 def commit_lines(repos: list[Path], *, day: date, timezone: str, db_path) -> tuple[tuple[CommitLine, ...], str]:
     """The commits made on `day` (the channel's calendar day), on any branch of these repositories, oldest first, and a word for the audit: ok |
-    unreadable."""
+    unreadable | stale (a GitHub repository could not be brought up to date)."""
     if not repos:
         return (), "off"
     tracker = get_tracker(db_path=db_path)
     zone = ZoneInfo(timezone)
     keys = item_keys_of(tracker)
-    found = []
+    repos, stale = readable(repos)
+    members = people(os.environ.get(ENV_AUTHORS))
+    found, seen = [], set()
     try:
         for repo in repos:
             host = CodeHostGit([repo], keys, all_branches=True)
-            today = [c for c in host.list_commits() if parse_moment(c.committed_at).astimezone(zone).date() == day]
+            today = [c for c in host.list_commits() if c.sha not in seen and parse_moment(c.committed_at).astimezone(zone).date() == day]
+            seen.update(c.sha for c in today)  # one repository may be a copy of another: the first one named wins
+            if members:
+                today = [c for c in today if c.author_id.casefold() in members]
             if not today:
                 continue
             remotes = host.web_address(repo)
@@ -85,5 +94,5 @@ def commit_lines(repos: list[Path], *, day: date, timezone: str, db_path) -> tup
             except ItemNotFoundError:
                 known = False
         subject = c.message.splitlines()[0] if c.message else ""
-        lines.append(CommitLine(c.sha[:7], subject, c.author_id, day.isoformat(), c.item_ref, known, repo_name, url))
-    return tuple(lines), "ok"
+        lines.append(CommitLine(c.sha[:7], subject, members.get(c.author_id.casefold(), c.author_id), day.isoformat(), c.item_ref, known, repo_name, url))
+    return tuple(lines), "stale" if stale else "ok"
