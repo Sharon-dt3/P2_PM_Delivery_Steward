@@ -232,11 +232,9 @@ class JiraTracker(Tracker):
 
     def _sprint_field_id(self) -> str | None:
         if self._sprint_field is False:
-            self._sprint_field = None
-            for f in self._get("/rest/api/3/field"):
-                if (f.get("schema") or {}).get("custom") == SPRINT_SCHEMA:
-                    self._sprint_field = f["id"]
-                    break
+            # Stored only once Jira has answered: jobs share this reader, and one arriving meanwhile must not take the field to be missing.
+            fields = self._get("/rest/api/3/field")
+            self._sprint_field = next((f["id"] for f in fields if (f.get("schema") or {}).get("custom") == SPRINT_SCHEMA), None)
         return self._sprint_field  # type: ignore[return-value]
 
     # ---- turning Jira's shapes into P2's

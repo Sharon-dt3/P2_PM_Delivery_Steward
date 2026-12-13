@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from pathlib import Path
 
 import httpx
@@ -804,3 +805,34 @@ def test_an_item_that_was_never_moved_but_is_done_was_done_when_it_was_created()
 def test_an_item_that_is_not_done_has_no_done_date_even_if_it_was_done_before():
     histories = [move(stamp(3), "To Do", "Done"), move(stamp(5), "Done", "In Progress")]
     assert tracker(FakeJira([issue("RSA-1", "In Progress", histories=histories)])).get_item("RSA-1").done_at is None
+
+
+# ---- the scheduler's jobs share one reader
+
+
+def test_a_job_arriving_while_the_sprint_field_is_being_looked_up_still_reads_the_sprints():
+    fake = FakeJira([issue("RSA-1", sprints=[sprint(7)])])
+    asked, second_has_read = threading.Event(), threading.Event()
+
+    def slow_to_answer_the_first(request):
+        if request.url.path == "/rest/api/3/field" and not asked.is_set():
+            asked.set()
+            second_has_read.wait(timeout=5)
+        return fake(request)
+
+    t = tracker(slow_to_answer_the_first)
+    first = threading.Thread(target=t.list_items)
+    first.start()
+    assert asked.wait(timeout=5)
+    seen = t.list_items()  # a second job, while Jira has not yet answered the first
+    second_has_read.set()
+    first.join(timeout=5)
+    assert seen[0].sprint_id == "7"
+    assert t.list_items()[0].sprint_id == "7"
+
+
+def test_a_sprint_field_lookup_that_failed_is_asked_again_and_not_remembered_as_no_field():
+    t = tracker(FakeJira([issue("RSA-1", sprints=[sprint(7)])], fail={"/rest/api/3/field": [401]}))
+    with pytest.raises(JiraError):
+        t.list_items()
+    assert t.list_items()[0].sprint_id == "7"
