@@ -51,6 +51,7 @@ from pm.approval.proposals import (
     BRIEF_PROPOSAL_TYPE,
     DIRECT_MESSAGE_TYPES,
     EOD_PROPOSAL_TYPE,
+    WEEKLY_PUBLISH_PROPOSAL_TYPE,
     ESCALATION_PROPOSAL_TYPE,
     NUDGE_PROPOSAL_TYPE,
     WEEKLY_REPORT_PROPOSAL_TYPE,
@@ -68,7 +69,7 @@ from pm.storage.db import DEFAULT_DB_PATH
 # What this service can carry out. A message is posted or sent (a brief, an end-of-day summary, a reminder, an escalation); a risk-log
 # proposal is written to the risk log (pm.approval.risk_apply), and a closing proposal marks one entry there closed (pm.approval.risk_close_apply);
 # a batch of tracker changes is written to the tracker (pm.approval.tracker_apply). Anything else has nothing to execute, so approving it is refused up front rather than left half-approved.
-MESSAGE_TYPES = frozenset({BRIEF_PROPOSAL_TYPE, EOD_PROPOSAL_TYPE}) | DIRECT_MESSAGE_TYPES
+MESSAGE_TYPES = frozenset({BRIEF_PROPOSAL_TYPE, EOD_PROPOSAL_TYPE, WEEKLY_PUBLISH_PROPOSAL_TYPE}) | DIRECT_MESSAGE_TYPES
 RISK_WRITE_TYPES = risk_apply.RISK_WRITE_TYPES
 RISK_CLOSE_TYPES = risk_close_apply.RISK_CLOSE_TYPES  # marks an entry closed: no severity, nothing sent
 TRACKER_WRITE_TYPES = tracker_apply.TRACKER_WRITE_TYPES
@@ -196,6 +197,8 @@ def _summarize(proposal: Proposal) -> PendingApproval:
         summary = f"Reminder to {payload.get('recipient_name') or target} about commitment #{payload.get('commitment_id')}"
     if proposal.type == ESCALATION_PROPOSAL_TYPE:
         summary = f"Escalation to {payload.get('recipient_name') or target} about commitment #{payload.get('commitment_id')}"
+    if proposal.type == WEEKLY_PUBLISH_PROPOSAL_TYPE:
+        summary = f"Weekly status report for the week ending {date} to {named}"
     if proposal.type in CHANNEL_BATCH_TYPES:
         return _summarize_batch(proposal)
     if proposal.type == WEEKLY_REPORT_PROPOSAL_TYPE:

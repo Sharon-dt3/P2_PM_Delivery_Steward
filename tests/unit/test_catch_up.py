@@ -268,8 +268,10 @@ def test_a_late_run_is_held_even_when_auto_approve_is_on(monkeypatch):
     assert held["policy"].auto_approve is False and held["policy"].approver_ids == frozenset({"sharon.silva"})
 
 
-def test_the_weekly_report_needs_no_hold_and_a_job_with_no_policy_cannot_be_held():
-    assert p2.hold(weekly.run_weekly_report_scheduled) == {}
+def test_the_weekly_report_is_held_like_a_brief_and_a_job_with_no_policy_cannot_be_held(monkeypatch):
+    monkeypatch.setenv("PM_AUTO_APPROVE", "1")  # it posts to the channels, so a late one must not post itself
+
+    assert p2.hold(weekly.run_weekly_report_scheduled)["policy"].auto_approve is False
     assert p2.hold(job_without_moment) is None
 
 

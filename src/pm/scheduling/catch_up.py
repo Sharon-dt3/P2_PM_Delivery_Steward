@@ -6,7 +6,7 @@ What P2 decides, because it is the only part that knows what its jobs do:
                         report that was made. A job that returned having had nothing to work from (an evening brief before P1 wrote its record, an end-of-day summary
                         whose model failed, a weekly report that could not be made) is not done: it is tried again at the next start.
   how a late run is held   A run more than six hours late is proposed for a person to approve and is never approved by the system, whatever PM_AUTO_APPROVE says:
-                        a Friday evening summary posted on its own on Saturday would be news about a day that is over. The weekly report is never sent, so it needs no hold.
+                        a Friday evening summary posted on its own on Saturday would be news about a day that is over. The weekly report is held the same way: it is posted to the channels like a brief, so a late one is put up for a person.
   how far back          PM_CATCH_UP_HOURS (default 72, so a stop on Friday afternoon is made up on Monday morning); 0 turns catch-up off. Only the latest missed run of
                         each job is made up.
   while it runs         every PM_CATCH_UP_TICK_MINUTES (default 10; 0 off) a running scheduler looks again and makes up what it was not awake to run: the machine slept through
@@ -89,9 +89,9 @@ def succeeded(job_id: str, result: object) -> bool:
 
 
 def hold(func) -> dict | None:
-    """The keyword arguments that keep a late run from posting itself: the approval policy with auto-approve off. {} for the weekly report (never sent). None for
-    a job that takes no policy, which is therefore not made up when late."""
-    if func is weekly.run_weekly_report_scheduled or func is risk_gap_job.run_risk_gap_job:  # neither sends anything: one makes a draft, the other only proposals
+    """The keyword arguments that keep a late run from posting itself: the approval policy with auto-approve off, so a weekly report made up late is put up for a
+    person and not posted. {} for a job that only proposes. None for a job that takes no policy, which is therefore not made up when late."""
+    if func is risk_gap_job.run_risk_gap_job:  # it only proposes
         return {}
     if "policy" in inspect.signature(func).parameters:
         return {"policy": replace(load_approval_policy(), auto_approve=False)}

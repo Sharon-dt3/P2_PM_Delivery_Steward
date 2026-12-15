@@ -123,7 +123,7 @@ def test_the_scheduler_script_adds_the_weekly_job_only_when_asked_and_prints_it(
     on = capsys.readouterr().out
 
     assert "weekly_report" not in off
-    assert "weekly_report    at Fri 18:00 Asia/Colombo" in on and "a draft proposal; never sent" in on
+    assert "weekly_report    at Fri 18:00 Asia/Colombo" in on and "a draft to read, and posted to the channels like a brief" in on
 
 
 def test_the_scheduler_script_can_run_the_weekly_job_once_at_a_chosen_moment(runner, seeded_db_path, capsys):
