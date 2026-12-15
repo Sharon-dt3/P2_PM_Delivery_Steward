@@ -137,7 +137,7 @@ def _weekly_gateway(kind: str):
 def _print_weekly(scheduler, schedule) -> None:
     job = scheduler.get_job(weekly.JOB_ID)
     nxt = job.trigger.get_next_fire_time(None, datetime.now(timezone.utc)) if job else None
-    print(f"  weekly_report    at {schedule.day} {schedule.at.strftime('%H:%M')} {schedule.timezone}  next: {nxt.isoformat() if nxt else 'never'}  (a draft proposal; never sent)")
+    print(f"  weekly_report    at {schedule.day} {schedule.at.strftime('%H:%M')} {schedule.timezone}  next: {nxt.isoformat() if nxt else 'never'}  (a draft to read, and posted to the channels like a brief)")
 
 
 def _print_risk_gaps(scheduler, config) -> None:
@@ -205,13 +205,15 @@ def _print_channel_briefs(scheduler, entries) -> None:
             print(f"  {line}")
 
 
-def _run_one_job(args, config: ProjectScheduleConfig, moment: datetime) -> int:
+def _run_one_job(args, config: ProjectScheduleConfig, moment: datetime, channels: list[str]) -> int:
     """`--once`: run the one chosen job now and exit."""
     if args.job == "weekly":
         report = weekly.run_weekly_report_scheduled(db_path=args.db, timezone_name=weekly.weekly_schedule().timezone, gateway=_weekly_gateway(args.weekly_gateway),
-                                                    moment=moment)
+                                                    moment=moment, channels=channel_entries(channels))
         print("weekly report: " + ("not made (see the log)" if report is None else
               f"{'proposed' if report.created else 'already proposed'} {report.proposal_id}" if report.proposal_id else f"not offered: {len(report.problems)} problem(s)"))
+        for post in () if report is None else report.posts:
+            print(f"  {post.channel}: {post.status}: {post.detail}")
         return 0 if report is not None else 1
     if args.job == "end-of-day":
         summary_result = run_end_of_day_job(config, _gateway(args.gateway), moment=moment, db_path=args.db)
@@ -257,8 +259,8 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
                         help="with --channel-briefs: put what changed in the tracker that day in each channel's end-of-day summary, before what the chat says; the "
                              "separate tracker-delta post is then not scheduled (default: PM_EVENING_FROM_TRACKER=1)")
     parser.add_argument("--weekly-report", action="store_true", default=weekly.enabled(),
-                        help="also make the weekly status report once a week (PM_WEEKLY_REPORT_AT, default Fri 18:00 Asia/Colombo) and offer it as a proposal; "
-                             "never sent (default: PM_WEEKLY_REPORT=1)")
+                        help="also make the weekly status report once a week (PM_WEEKLY_REPORT_AT, default Fri 18:00 Asia/Colombo) and offer it as a draft proposal; "
+                             "it is also posted to each --channel-briefs channel like a brief, by itself under auto-approve (default: PM_WEEKLY_REPORT=1)")
     parser.add_argument("--weekly-gateway", choices=["llm", "scripted", "none"], default="llm",
                         help="who writes the weekly report's narrative: the model set by the environment, a stand-in, or nobody")
     parser.add_argument("--tracker-delta", action="store_true", default=tracker_delta.enabled(),
@@ -296,7 +298,7 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
             print(f"--at must look like 2026-09-16T08:00 (read in {config.timezone}); got {args.at!r}")
             return 2
         if args.job != "all":
-            return _run_one_job(args, config, moment)
+            return _run_one_job(args, config, moment, channels)
 
     sample = args.with_sample_project or not channels
     scheduler = build_scheduler([config] if sample else [], _gateway(args.gateway), db_path=args.db)
@@ -321,7 +323,7 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     gap_config = risk_gaps.add_risk_gap_job(scheduler, entries, db_path=args.db, gateway_kind=args.risk_gaps_gateway) if args.risk_gaps else None
     if args.risk_gaps and gap_config is None:
         print("--risk-gaps needs --channel-briefs: it runs on the first channel's calendar. Nothing was scheduled for it.")
-    weekly_schedule = weekly.add_weekly_report_job(scheduler, db_path=args.db, gateway=_weekly_gateway(args.weekly_gateway)) if args.weekly_report else None
+    weekly_schedule = weekly.add_weekly_report_job(scheduler, db_path=args.db, gateway=_weekly_gateway(args.weekly_gateway), entries=entries) if args.weekly_report else None
     if args.print_schedule:
         if sample:
             _print_schedule(scheduler, config)

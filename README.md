@@ -28,14 +28,14 @@ Does:
 
 - Posts a **morning brief** and an **end-of-day summary** to each configured Teams channel, and a **tracker-changes** post (what moved in Jira).
 - Finds Jira items that are **Blocked with no open risk-log entry** and proposes an entry for each, once the item has been blocked longer than a configured number of days (`config/risk_promotion.yaml`, currently 2).
-- Drafts a **weekly status report** every Friday for a person to read.
+- Makes a **weekly status report** every Friday: a draft for a person to read, and the same report posted to each configured Teams channel like a brief (by itself under auto-approve, otherwise it waits for a person; a late run always waits).
 - Turns lines in P1's channel record into **proposals** (a comment on an item, a new item, a risk entry).
 - Shows every proposal as an approval card in Teams and on a dashboard, and records who decided what and when.
 
 Will not:
 
 - **Write to Jira.** The Jira connection is read-only; every write is refused (`TrackerReadOnlyError`).
-- **Send the weekly report.** It is only offered for reading.
+- **Post the weekly report on its own when it is late, held, or has a dropped line.** Those wait for a person, as a brief does.
 - **Say anything it cannot point to.** A line with no resolvable source is dropped.
 - **Guess.** An unmapped status is shown as `UNMAPPED` with its raw value; two similar names are never merged; an empty day is reported as empty.
 

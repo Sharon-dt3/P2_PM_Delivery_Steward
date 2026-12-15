@@ -28,6 +28,7 @@ from pm.storage.db import DEFAULT_DB_PATH
 BRIEF_PROPOSAL_TYPE = "morning_brief_publish"
 EOD_PROPOSAL_TYPE = "end_of_day_summary_publish"
 WEEKLY_REPORT_PROPOSAL_TYPE = "weekly_status_report"  # a draft for a person to read: nothing sends it, so it can be reviewed and rejected, never approved
+WEEKLY_PUBLISH_PROPOSAL_TYPE = "weekly_report_publish"  # the same report posted to a channel, one per channel per week: a message like a brief, so the same gate, kill switch and auto-approve rules apply
 NUDGE_PROPOSAL_TYPE = "commitment_nudge"  # a reminder, sent as a direct message to the person who made the commitment
 ESCALATION_PROPOSAL_TYPE = "commitment_escalation"  # an evidence bundle, sent as a direct message to the lead
 DIRECT_MESSAGE_TYPES = frozenset({NUDGE_PROPOSAL_TYPE, ESCALATION_PROPOSAL_TYPE})
@@ -166,6 +167,45 @@ def propose_morning_brief(
     write_audit(
         db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
         details={"type": BRIEF_PROPOSAL_TYPE, "target": target, "local_date": local_date},
+    )
+    return proposal, True
+
+
+WEEKLY_TITLE = "Weekly status report"
+_DRAFT_LINE = "Weekly status report, week ending"
+
+
+def format_weekly_message(label: str, week_ending: str, report_text: str) -> str:
+    """The exact text posted for the weekly report: an optional label, a dated title, then the report as made. The report's own first line says it is a draft that is
+    never sent, which stops being true once it is posted, so that line is replaced by the title; every figure and section after it is untouched."""
+    lines = report_text.split("\n")
+    body = "\n".join(lines[1:] if lines and lines[0].startswith(_DRAFT_LINE) else lines).lstrip("\n")
+    return f"{label}{WEEKLY_TITLE} — {week_ending}\n\n{body}"
+
+
+def propose_weekly_report_post(
+    report_text: str, config: ProjectScheduleConfig, *, week_ending: str, dropped: list[dict], snapshots: dict[str, str],
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> tuple[Proposal, bool]:
+    """Returns (proposal, created): the weekly report as a message for one channel, one per target channel per week ending. `dropped` is what grounding refused in the
+    report's narrative; the gate holds a message with anything dropped for a person, as it does a brief."""
+    target = config.publish_channel_id or config.channel_id
+    content = link_items(format_weekly_message(config.message_label, week_ending, report_text), get_tracker(db_path=db_path))
+    key = f"{WEEKLY_PUBLISH_PROPOSAL_TYPE}:{target}:{week_ending}"
+    store = ProposalStore(db_path)
+    existing = store.get_by_idempotency_key(key)
+    if existing is not None:
+        return existing, False
+    proposal = store.create(
+        type=WEEKLY_PUBLISH_PROPOSAL_TYPE,
+        payload={"channel_id": config.channel_id, "target_channel": target, "local_date": week_ending, "snapshots": snapshots, "content": content},
+        original_model_output={"content": content, "dropped": {"narrative": dropped}},
+        source_refs=sorted(snapshots.values()),
+        idempotency_key=key,
+    )
+    write_audit(
+        db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
+        details={"type": WEEKLY_PUBLISH_PROPOSAL_TYPE, "target": target, "week_ending": week_ending},
     )
     return proposal, True
 

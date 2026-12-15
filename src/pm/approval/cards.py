@@ -23,6 +23,7 @@ from pm.approval.audit import AuditTrail
 from pm.approval.proposals import (
     BRIEF_PROPOSAL_TYPE,
     EOD_PROPOSAL_TYPE,
+    WEEKLY_PUBLISH_PROPOSAL_TYPE,
     ESCALATION_PROPOSAL_TYPE,
     NUDGE_PROPOSAL_TYPE,
 )
@@ -37,6 +38,7 @@ _SCHEMA = "http://adaptivecards.io/schemas/adaptive-card.json"
 _CARD_TITLES = {
     BRIEF_PROPOSAL_TYPE: "Morning brief awaiting approval",
     EOD_PROPOSAL_TYPE: "End-of-day summary awaiting approval",
+    WEEKLY_PUBLISH_PROPOSAL_TYPE: "Weekly status report awaiting approval",
     NUDGE_PROPOSAL_TYPE: "Reminder awaiting approval",
     ESCALATION_PROPOSAL_TYPE: "Escalation to the lead awaiting approval",
 }
@@ -211,7 +213,7 @@ def decision_card(trail: AuditTrail) -> dict:
     closes_risk = trail.type in service.RISK_CLOSE_TYPES
     writes_tracker = trail.type in service.TRACKER_WRITE_TYPES
     saves_report = trail.type in service.REPORT_WRITE_TYPES
-    label = {EOD_PROPOSAL_TYPE: "End-of-day summary", NUDGE_PROPOSAL_TYPE: "Reminder", ESCALATION_PROPOSAL_TYPE: "Escalation"}.get(
+    label = {EOD_PROPOSAL_TYPE: "End-of-day summary", WEEKLY_PUBLISH_PROPOSAL_TYPE: "Weekly status report", NUDGE_PROPOSAL_TYPE: "Reminder", ESCALATION_PROPOSAL_TYPE: "Escalation"}.get(
         trail.type,
         "Weekly report" if saves_report else "Tracker changes" if writes_tracker else "Risk-log proposal" if writes_risk_log
         else "Risk closing" if closes_risk else "Morning brief",
