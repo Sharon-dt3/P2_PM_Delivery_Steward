@@ -16,6 +16,9 @@ This module decides nothing. Every handler is a thin call into code that already
 (pm.approval.cards, pm.approval.service), so a card pressed in Teams, the command line and the dashboard are the same function
 and leave the same audit rows (tests/unit/test_copilot_api.py compares them row for row).
 
+One address serves every P2. A service told about peers (PM_PEER_CARD_SERVICES, pm.api.peer_cards) answers for itself and passes the flow's
+questions on to them: it hands out its own new cards and theirs, and a card pressed in Teams goes to the service that owns the proposal.
+
 Authentication, in two parts, both fail-closed:
 
   X-API-Key             a shared secret (PM_COPILOT_API_KEY) that only the Power Platform connection and this server know. If it is
@@ -46,7 +49,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Security
 from fastapi.security import APIKeyHeader
 from p1.adapters.teams_publisher_mock import LogPublisher
 from pydantic import BaseModel, ConfigDict
-from spine.approval.proposals import ProposalNotFoundError
+from spine.approval.proposals import ProposalNotFoundError, ProposalStore
 from spine.storage.db import run_migrations
 
 from pm.adapters.risk_log import RiskNotFoundError
@@ -54,6 +57,7 @@ from pm.adapters.teams import get_teams_publisher
 from pm.adapters.tracker import ItemNotFoundError
 from pm.adapters.tracker_factory import get_tracker
 from pm.api import risk_view
+from pm.api.peer_cards import PeerCards, PeerSettingError
 from pm.approval import cards, service
 from pm.approval.audit import audit_trail
 from pm.risklog.csv_store import CsvRiskLog, live_risk_log_path
@@ -94,6 +98,23 @@ def get_publisher():
 
 def get_policy() -> service.ApprovalPolicy:
     return service.load_approval_policy()
+
+
+def get_peers() -> PeerCards:
+    """The card services this one speaks for, read at request time like the database path."""
+    try:
+        return PeerCards.from_env()
+    except PeerSettingError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+def _owns(proposal_id: str) -> bool:
+    """Whether this service's own database holds the proposal: a card for another P2's proposal is that P2's to decide."""
+    try:
+        ProposalStore(_db_path()).get(proposal_id)
+    except ProposalNotFoundError:
+        return False
+    return True
 
 
 _key_header = APIKeyHeader(
@@ -159,16 +180,18 @@ def health() -> dict:
 
 @app.post("/list_pending_approvals", operation_id="ListPendingApprovals", summary="List pending approvals",
           description="Every proposal awaiting a decision, each with the Adaptive Card to show for it (a morning brief or end-of-day summary to approve, or a batch from a channel record to read and reject).")
-def list_pending_approvals(_: Annotated[None, Depends(require_api_key)]) -> dict:
-    """Every proposal awaiting a decision, each with the Adaptive Card to show for it."""
-    return cards.handle_list_pending({}, db_path=_db_path())
+def list_pending_approvals(_: Annotated[None, Depends(require_api_key)], peers: Annotated[PeerCards, Depends(get_peers)]) -> dict:
+    """Every proposal awaiting a decision, each with the Adaptive Card to show for it, this service's own and its peers'."""
+    own = cards.handle_list_pending({}, db_path=_db_path())
+    return {"approvals": own["approvals"] + peers.list_pending()}
 
 
 @app.post("/claim_new_approvals", operation_id="ClaimNewApprovals", summary="Claim new approvals",
           description="Only the pending proposals no card has been sent for yet, each with its Adaptive Card, each recorded as handed out so the next call does not return it again. A proposal still undecided after PM_CARD_RESEND_HOURS (default 24) is handed out once more as a reminder. For a flow that runs on a timer.")
-def claim_new_approvals(_: Annotated[None, Depends(require_api_key)]) -> dict:
-    """Hand out each pending proposal's card once: the new ones, marked as sent."""
-    return cards.handle_claim_new({}, db_path=_db_path())
+def claim_new_approvals(_: Annotated[None, Depends(require_api_key)], peers: Annotated[PeerCards, Depends(get_peers)]) -> dict:
+    """Hand out each pending proposal's card once: the new ones, marked as sent. This service's own, then each peer's."""
+    own = cards.handle_claim_new({}, db_path=_db_path())
+    return {"approvals": own["approvals"] + peers.claim_new()}
 
 
 @app.post("/card_action", operation_id="CardAction", summary="Approve or reject from a card",
@@ -178,9 +201,15 @@ def card_action(
     publisher: Annotated[Any, Depends(get_publisher)],
     policy: Annotated[service.ApprovalPolicy, Depends(get_policy)],
     _: Annotated[None, Depends(require_api_key)],
+    peers: Annotated[PeerCards, Depends(get_peers)],
     x_authenticated_user: Annotated[str | None, Header()] = None,
 ) -> dict:
-    """The card's Approve or Reject. The approver is X-Authenticated-User, set by the flow from the Teams responder; the body cannot name one."""
+    """The card's Approve or Reject. The approver is X-Authenticated-User, set by the flow from the Teams responder; the body cannot name one.
+    A proposal this service does not hold is passed to the peer that does."""
+    if not _owns(body.proposal_id):
+        answered = peers.card_action(body.model_dump(), x_authenticated_user)
+        if answered is not None:
+            return answered
     return cards.handle_card_action(
         body.model_dump(), authenticated_user_id=x_authenticated_user, publisher=publisher, policy=policy, db_path=_db_path(),
     )
@@ -188,8 +217,10 @@ def card_action(
 
 @app.post("/get_decision_card", operation_id="GetDecisionCard", summary="Get the decision card",
           description="The card to show once a decision is made: who decided, when, what was proposed, what was applied.")
-def get_decision_card(body: ProposalRef, _: Annotated[None, Depends(require_api_key)]) -> dict:
-    """The card to show once a decision is made: who, when, what was proposed, what was applied."""
+def get_decision_card(body: ProposalRef, _: Annotated[None, Depends(require_api_key)], peers: Annotated[PeerCards, Depends(get_peers)]) -> dict:
+    """The card to show once a decision is made: who, when, what was proposed, what was applied. A peer's proposal is the peer's to show."""
+    if not _owns(body.proposal_id) and (answered := peers.decision_card(body.proposal_id)) is not None:
+        return answered
     try:
         return {"card": cards.decision_card(audit_trail(body.proposal_id, db_path=_db_path()))}
     except ProposalNotFoundError as exc:

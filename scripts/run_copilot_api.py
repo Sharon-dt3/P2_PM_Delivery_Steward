@@ -6,7 +6,10 @@ PM_COPILOT_API_KEY (required: the API refuses every action without it), PM_DB_PA
 TEAMS_PUBLISHER_MODE (mock = log-only, nothing reaches Teams; power_automate = P1's flow).
 
 Usage:
-    uv run python scripts/run_copilot_api.py [--port 8765] [--db data/pm_demo.db]
+    uv run python scripts/run_copilot_api.py [--port 8765] [--db data/pm_demo.db] [--peer http://127.0.0.1:8766 ...]
+
+--peer names another P2's card service on this Mac that this one also answers for (pm.api.peer_cards), so one flow and one address serve both.
+It adds to PM_PEER_CARD_SERVICES; the peer must run with the same PM_COPILOT_API_KEY.
 """
 
 from __future__ import annotations
@@ -33,9 +36,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--db", help="overrides PM_DB_PATH")
+    parser.add_argument("--peer", action="append", default=[], help="another P2's card service on this Mac to answer for too (repeatable)")
     args = parser.parse_args(argv)
     if args.db:
         os.environ["PM_DB_PATH"] = str(Path(args.db).resolve())
+    if args.peer:
+        os.environ["PM_PEER_CARD_SERVICES"] = ",".join(filter(None, [os.environ.get("PM_PEER_CARD_SERVICES", ""), *args.peer]))
     if not os.environ.get("PM_COPILOT_API_KEY"):
         print("PM_COPILOT_API_KEY is not set in .env: the API would refuse every action. Set it first.")
         return 2
