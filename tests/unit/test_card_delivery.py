@@ -180,3 +180,79 @@ def test_release_leaves_decided_unknown_and_never_sent_proposals_alone(seeded_db
     assert released == [unsent]
     for pid in (decided, fresh):
         assert CARD_UNSENT not in [e["action"] for e in audit_trail(pid, db_path=seeded_db_path).events]
+
+
+# ---- the age limit: no card, first or reminder, for a proposal that has waited too long ----------------------------------------------------
+
+
+def age(db, proposal_id: str, created: datetime) -> None:
+    import sqlite3
+
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE proposals SET created_at = ? WHERE id = ?", (created.isoformat(), proposal_id))
+
+
+def test_a_proposal_older_than_the_limit_is_not_handed_out_and_nothing_is_recorded_for_it(seeded_db_path):
+    old, fresh = make(seeded_db_path, 1), make(seeded_db_path, 2)
+    age(seeded_db_path, old, NOW - timedelta(days=8))
+    age(seeded_db_path, fresh, NOW - timedelta(days=2))
+
+    assert ids(claim_new_approvals(db_path=seeded_db_path, now=NOW)) == [fresh]
+    assert CARD_SENT not in [e["action"] for e in audit_trail(old, db_path=seeded_db_path).events]
+
+
+def test_the_limit_is_seven_days_to_the_moment(seeded_db_path):
+    on_the_line, over = make(seeded_db_path, 1), make(seeded_db_path, 2)
+    age(seeded_db_path, on_the_line, NOW - timedelta(days=7))
+    age(seeded_db_path, over, NOW - timedelta(days=7, seconds=1))
+
+    assert ids(claim_new_approvals(db_path=seeded_db_path, now=NOW)) == [on_the_line]
+
+
+def test_a_reminder_stops_once_the_proposal_passes_the_limit(seeded_db_path):
+    pid = make(seeded_db_path, 1)
+    age(seeded_db_path, pid, NOW - timedelta(days=6))
+    assert ids(claim_new_approvals(db_path=seeded_db_path, now=NOW)) == [pid]  # a card on day 6
+    assert ids(claim_new_approvals(db_path=seeded_db_path, now=NOW + timedelta(hours=25))) == []  # a reminder would be on day 7 and 1 hour: past it
+
+
+def test_a_reminder_still_comes_inside_the_limit(seeded_db_path):
+    pid = make(seeded_db_path, 1)
+    age(seeded_db_path, pid, NOW - timedelta(days=2))
+    claim_new_approvals(db_path=seeded_db_path, now=NOW)
+
+    assert ids(claim_new_approvals(db_path=seeded_db_path, now=NOW + timedelta(hours=25))) == [pid]
+
+
+def test_a_proposal_past_the_limit_stays_pending_for_a_person_to_decide(seeded_db_path):
+    pid = make(seeded_db_path, 1)
+    age(seeded_db_path, pid, NOW - timedelta(days=30))
+
+    claim_new_approvals(db_path=seeded_db_path, now=NOW)
+
+    assert audit_trail(pid, db_path=seeded_db_path).status == "pending"
+    assert [a.proposal_id for a in service.list_pending_approvals(db_path=seeded_db_path)] == [pid]  # still listed, and still decidable
+
+
+def test_the_limit_is_a_setting_and_zero_turns_it_off(seeded_db_path, monkeypatch):
+    pid = make(seeded_db_path, 1)
+    age(seeded_db_path, pid, NOW - timedelta(days=30))
+    monkeypatch.setenv("PM_CARD_MAX_AGE_DAYS", "0")
+
+    assert ids(claim_new_approvals(db_path=seeded_db_path, now=NOW)) == [pid]
+
+
+def test_a_wider_limit_lets_an_older_proposal_through(seeded_db_path, monkeypatch):
+    pid = make(seeded_db_path, 1)
+    age(seeded_db_path, pid, NOW - timedelta(days=10))
+    monkeypatch.setenv("PM_CARD_MAX_AGE_DAYS", "14")
+
+    assert ids(claim_new_approvals(db_path=seeded_db_path, now=NOW)) == [pid]
+
+
+def test_a_setting_that_is_not_a_number_means_seven_days_never_no_limit(seeded_db_path, monkeypatch):
+    pid = make(seeded_db_path, 1)
+    age(seeded_db_path, pid, NOW - timedelta(days=30))
+    monkeypatch.setenv("PM_CARD_MAX_AGE_DAYS", "never")
+
+    assert ids(claim_new_approvals(db_path=seeded_db_path, now=NOW)) == []
