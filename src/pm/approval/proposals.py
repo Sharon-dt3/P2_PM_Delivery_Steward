@@ -41,6 +41,14 @@ AUTO_SENT = "auto_sent"  # approved by the system under auto-approve, and sent
 AUTO_SEND_FAILED = "auto_send_failed"  # approved by the system; the send failed (retryable)
 
 
+def _made(proposal: Proposal, db_path: str | Path) -> tuple[Proposal, bool]:
+    """A proposal just created: the older ones for the same channel that nobody decided are superseded."""
+    from pm.approval.supersede import supersede_older  # here, not at the top: it imports the type names above
+
+    supersede_older(proposal, db_path=db_path)
+    return proposal, True
+
+
 def format_brief_message(label: str, local_date: str, content: str) -> str:
     """The exact text posted for a morning brief: an optional label, a dated
     title, then the brief itself and nothing else."""
@@ -124,7 +132,7 @@ def _propose_summary(
         db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
         details={"type": EOD_PROPOSAL_TYPE, "target": target, "local_date": local_date, **({"kind": kind} if kind else {})},
     )
-    return proposal, True
+    return _made(proposal, db_path)
 
 
 def propose_morning_brief(
@@ -168,7 +176,7 @@ def propose_morning_brief(
         db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
         details={"type": BRIEF_PROPOSAL_TYPE, "target": target, "local_date": local_date},
     )
-    return proposal, True
+    return _made(proposal, db_path)
 
 
 WEEKLY_TITLE = "Weekly status report"
@@ -207,7 +215,7 @@ def propose_weekly_report_post(
         db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
         details={"type": WEEKLY_PUBLISH_PROPOSAL_TYPE, "target": target, "week_ending": week_ending},
     )
-    return proposal, True
+    return _made(proposal, db_path)
 
 
 def propose_weekly_report(
@@ -232,4 +240,4 @@ def propose_weekly_report(
         db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
         details={"type": WEEKLY_REPORT_PROPOSAL_TYPE, "week_ending": week_ending, "snapshots": snapshots},
     )
-    return proposal, True
+    return _made(proposal, db_path)
