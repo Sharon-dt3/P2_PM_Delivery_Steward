@@ -34,7 +34,7 @@ Shape: **Recurrence** (Interval 5, Frequency Minute) -> **Claim new approvals** 
 
 - **Claim new approvals** (`POST /claim_new_approvals`, operationId `ClaimNewApprovals`) returns only the pending proposals whose card has not been sent yet,
   and records `proposal.card_sent` in the audit in the same transaction, so overlapping runs cannot send one card twice. A proposal still pending after
-  `PM_CARD_RESEND_HOURS` (default 24, 0 = never) comes back once as a reminder. A decided proposal never comes back.
+  `PM_CARD_RESEND_HOURS` (default 24, 0 = never) comes back once as a reminder. A decided proposal never comes back. A proposal older than `PM_CARD_MAX_AGE_DAYS` (default 7, 0 = no limit) gets no card at all, first or reminder; it stays pending and can still be decided on the approval page or in DEB.
 - Fields on "Approve or reject from a card": `Action` = `data.action`, `Proposal Id` = `data.proposal_id`, `Edited Content` = `data.edited_content`,
   `Severity` = `data.severity` (risk-log cards only; empty for the others), `X-authenticated-user` = `responder.email` (from the Teams action's own output,
   never from the card). `Reason` is not mapped: the card does not collect one.

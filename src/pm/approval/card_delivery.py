@@ -6,6 +6,10 @@ for the NEW ones (pm.api.copilot_studio_api /claim_new_approvals), and this modu
 proposal. A card the flow could not deliver is put back with `release_cards`, which records `proposal.card_unsent`: the proposal is then due a
 first card again, and both rows stay in the audit. A proposal still undecided after PM_CARD_RESEND_HOURS (default 24) is handed out once more as a reminder; 0 turns reminders off.
 
+A proposal older than PM_CARD_MAX_AGE_DAYS (default 7; 0 turns the limit off) is handed out no more, whether it never had a card or is due a reminder. It stays pending and a person
+can still decide it on the approval page or in DEB; what stops is the card that kept arriving about something nobody was going to decide. Without this a proposal of any age is
+due a reminder every day for as long as it is pending, which is how a copy of an old database keeps posting October's cards in December.
+
 It decides nothing about the proposal and sends nothing itself: the card is posted by the flow, the decision is the approval service's.
 """
 
@@ -26,12 +30,26 @@ CARD_SENT = "proposal.card_sent"
 CARD_UNSENT = "proposal.card_unsent"
 ENV_RESEND_HOURS = "PM_CARD_RESEND_HOURS"
 DEFAULT_RESEND_HOURS = 24
+ENV_MAX_AGE_DAYS = "PM_CARD_MAX_AGE_DAYS"
+DEFAULT_MAX_AGE_DAYS = 7
 
 
 def resend_after() -> timedelta | None:
     raw = (os.environ.get(ENV_RESEND_HOURS) or "").strip()
     hours = float(raw) if raw.replace(".", "", 1).isdigit() else DEFAULT_RESEND_HOURS
     return timedelta(hours=hours) if hours > 0 else None
+
+
+def max_age() -> timedelta | None:
+    """How old a proposal may be and still get a card; None when the limit is off. A value that is not a number is the default, never no limit."""
+    raw = (os.environ.get(ENV_MAX_AGE_DAYS) or "").strip()
+    days = float(raw) if raw.replace(".", "", 1).isdigit() else DEFAULT_MAX_AGE_DAYS
+    return timedelta(days=days) if days > 0 else None
+
+
+def _moment(text: str) -> datetime:
+    parsed = datetime.fromisoformat(text)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _last_sent(conn) -> dict[str, str]:
@@ -71,17 +89,23 @@ def release_cards(proposal_ids: list[str], *, reason: str, db_path: str | Path =
 
 
 def claim_new_approvals(*, db_path: str | Path = DEFAULT_DB_PATH, now: datetime | None = None) -> list[service.PendingApproval]:
-    """The pending proposals that are due a card (never had one, or the last one is older than the resend window), oldest first, each now
-    marked as handed out. Returns them as the approval service describes them."""
+    """The pending proposals that are due a card (never had one, or the last one is older than the resend window) and are not older than the age
+    limit, oldest first, each now marked as handed out. Returns them as the approval service describes them."""
     moment = now or datetime.now(timezone.utc)
     window = resend_after()
+    limit = max_age()
     conn = get_connection(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")  # one caller at a time decides what is due and records it
-        pending = [row[0] for row in conn.execute("SELECT id FROM proposals WHERE status = ? ORDER BY created_at, rowid", (PENDING,))]
+        pending = [
+            (row[0], _moment(row[1]))
+            for row in conn.execute("SELECT id, created_at FROM proposals WHERE status = ? ORDER BY created_at, rowid", (PENDING,))
+        ]
         last_sent = _last_sent(conn)
         due: list[tuple[str, str]] = []
-        for proposal_id in pending:
+        for proposal_id, created in pending:
+            if limit is not None and moment - created > limit:
+                continue
             sent = last_sent.get(proposal_id)
             if sent is None:
                 due.append((proposal_id, "first"))
