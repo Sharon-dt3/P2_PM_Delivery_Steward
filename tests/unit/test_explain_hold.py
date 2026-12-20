@@ -89,12 +89,21 @@ def test_it_returns_none_when_nothing_is_holding_it_back(seeded_db_path, log):
 
 def test_it_stops_waiting_for_a_first_approval_once_a_person_has_given_one(seeded_db_path, log):
     first = _pending(seeded_db_path, MON)
-    second = _pending(seeded_db_path, TUE)
-    assert "first brief" in explain_hold(second, policy=ON, publisher=log, db_path=seeded_db_path)
+    assert "first brief" in explain_hold(first, policy=ON, publisher=log, db_path=seeded_db_path)
 
     approve_and_send(first, approver_id="sharon.silva", publisher=log, policy=ON, db_path=seeded_db_path)
+    second = _pending(seeded_db_path, TUE)
 
     assert explain_hold(second, policy=ON, publisher=log, db_path=seeded_db_path) is None
+
+
+def test_a_brief_nobody_decided_is_closed_when_the_next_day_s_is_made_and_the_new_one_waits_for_a_first_approval(seeded_db_path, log):
+    monday = _pending(seeded_db_path, MON)
+    tuesday = _pending(seeded_db_path, TUE)
+
+    assert ProposalStore(seeded_db_path).get(monday).status == "rejected"
+    assert ProposalStore(seeded_db_path).get(monday).approver_id == "system:superseded"
+    assert "first brief" in explain_hold(tuesday, policy=ON, publisher=log, db_path=seeded_db_path)
 
 
 def test_it_agrees_with_what_auto_approve_actually_does(seeded_db_path, log):
