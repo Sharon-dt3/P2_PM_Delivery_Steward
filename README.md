@@ -213,6 +213,7 @@ Names only; values live in `.env` (see `.env.example`). Jobs that message people
 | `PM_CHANNEL_BRIEFS` | Channels that get the morning and evening posts |
 | `PM_CHANNEL_REPOS` | Local git repositories per channel, for commits |
 | `PM_TRACKER_DELTA`, `PM_RISK_GAPS`, `PM_WEEKLY_REPORT`, `PM_WEEKLY_REPORT_AT` | Switch on the tracker-changes, gap-detection and weekly jobs, and the weekly time |
+| `PM_RISK_AGENT`, `PM_RISK_AGENT_CALLS_A_DAY` | Observe-only risk follow-up agent: a model judges each open risk-log entry daily and writes it down; posts nothing (`docs/risk_agent.md`) |
 | `PM_RISK_PROMOTION_THRESHOLD_DAYS` | Overrides `config/risk_promotion.yaml` |
 | `PM_COMMITMENT_FOLLOWUP` | Commitment follow-up (off unless `1`) |
 | `PM_AUTO_APPROVE`, `PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN`, `PM_APPROVER_IDS` | Which proposals approve themselves and who may approve |
