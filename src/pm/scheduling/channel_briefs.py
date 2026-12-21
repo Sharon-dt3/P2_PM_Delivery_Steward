@@ -19,7 +19,7 @@ from pathlib import Path
 from spine.scheduling.scheduler import ScheduleSpec, add_scheduled_jobs
 
 from pm.channelbrief.facts import EVENING, MORNING
-from pm.jobs.channel_brief_job import run_channel_brief_job
+from pm.jobs.channel_brief_job import run_channel_batches_job, run_channel_brief_job
 from pm.scheduling.config import (
     P1_CHANNEL_CONFIG_DIR,
     ProjectScheduleConfig,
@@ -99,4 +99,21 @@ def add_brief_jobs(scheduler, entries, kind: str, **job_options) -> None:
     add_scheduled_jobs(
         scheduler, entries, to_spec=_spec(kind), job_fn=run_channel_brief_job,
         job_kwargs=lambda entry: {"config": entry[0], "channel_name": entry[1], "kind": kind, **job_options},
+    )
+
+
+def add_batch_jobs(scheduler, entries, *, db_path: str | Path = DEFAULT_DB_PATH) -> None:
+    """For a --tracker-only scheduler that is to propose the tracker and risk batches from the chat (PM_TRACKER_ONLY_BATCHES=1): one job a day for each
+    channel, when the evening brief would run, after P1 has written the day's record. It posts nothing."""
+
+    def to_spec(entry: tuple[ProjectScheduleConfig, str]) -> ScheduleSpec:
+        config, _name = entry
+        return ScheduleSpec(
+            job_id=f"pm:batches:{config.channel_id}", timezone=config.timezone, working_days=config.working_days,
+            non_working_dates=config.non_working_dates, scheduled_time=config.end_of_day_time,
+        )
+
+    add_scheduled_jobs(
+        scheduler, entries, to_spec=to_spec, job_fn=run_channel_batches_job,
+        job_kwargs=lambda entry: {"config": entry[0], "channel_name": entry[1], "db_path": db_path},
     )

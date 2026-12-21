@@ -82,6 +82,10 @@ def run_weekly_report_job(
                    "dropped": narrative.dropped, "closing": narrative.closing, "closing_refusals": narrative.closing_refusals} if gateway is not None else None,
     )
     snapshots = {"end": end.taken_at, "start": start.taken_at, "previous": previous.taken_at}
+    if created:  # the operator may have removed the approval for saving it (never for sending it): see pm.approval.gates
+        from pm.approval.service import auto_apply_made  # here, not at the top: the service imports the report types from this side
+
+        auto_apply_made(proposal, db_path, channel_ids=tuple(i for config, _ in channels for i in (config.channel_id, config.publish_channel_id) if i))
     posts = tuple(
         _post(config, name, text, facts.week_ending, narrative.dropped, snapshots, db_path=db_path, publisher=publisher, policy=policy) for config, name in channels
     )

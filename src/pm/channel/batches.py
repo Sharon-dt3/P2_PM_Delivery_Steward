@@ -299,6 +299,12 @@ def _propose(set_name: str, proposal_type: str, items: list[dict], record: Chann
     )
     write_audit(db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
                 details={"type": proposal_type, "channel_id": record.channel_id, "date": record.date, "items": len(fresh), "left_out_as_already_proposed": len(items) - len(fresh)})
+    try:
+        from pm.approval.service import auto_apply_made  # here, not at the top: the service imports this module
+    except ImportError:  # this consumer must run without P1's code (a test pins it): there the proposal simply waits for a person
+        pass
+    else:
+        auto_apply_made(proposal, db_path)  # decided by the system when the operator removed that approval (pm.approval.gates); else it waits
     return Batch(set_name, proposal.id, True, len(fresh), len(items) - len(fresh))
 
 

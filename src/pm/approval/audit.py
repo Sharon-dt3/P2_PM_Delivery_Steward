@@ -228,3 +228,21 @@ def recent_proposals(*, limit: int = 20, db_path: str | Path = DEFAULT_DB_PATH) 
             )
         )
     return out
+
+
+def comments_written_by_the_system_since(since: datetime, *, db_path: str | Path = DEFAULT_DB_PATH) -> int:
+    """How many tracker comments the system itself (not a person) has written since `since`: the number the daily cap is counted against."""
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT details FROM audit WHERE action = 'proposal.applied' AND actor = ? AND created_at >= ?",
+            (AUTO_APPROVER, since.astimezone(timezone.utc).isoformat()),
+        ).fetchall()
+    finally:
+        conn.close()
+    total = 0
+    for (raw,) in rows:
+        details = json.loads(raw or "{}")
+        if details.get("target") == "tracker":
+            total += len(details.get("commented") or [])
+    return total

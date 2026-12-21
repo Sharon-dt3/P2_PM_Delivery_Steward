@@ -38,6 +38,8 @@ from pm.channelbrief.facts import (
     NoUsableRecord,
     P1Directory,
     compute_channel_brief_facts,
+    find_record,
+    outcomes_root,
 )
 from pm.channelbrief.proposal import propose_channel_brief, propose_with_tracker
 from pm.channelbrief.render import render_message, render_with_tracker
@@ -137,6 +139,28 @@ def run_channel_brief_job(
         delivery_status=status, delivery_detail=detail, proposal_id=proposal_id,
         batches=_propose_batches(Path(facts.sources["record"]), db_path) if batches else "off",
     )
+
+
+BATCHES_PROPOSED = "batches_proposed"  # the batches job read the day's record
+BATCHES_KIND = "batches"
+
+
+@mirrored
+def run_channel_batches_job(
+    config: ProjectScheduleConfig, channel_name: str, *, moment: datetime | None = None, db_path: str | Path = DEFAULT_DB_PATH,
+    outcomes_dir: Path | None = None,
+) -> ChannelBriefResult:
+    """For a second P2 that makes no channel brief of its own (--tracker-only): propose the tracker and risk batches from the day's record, and post nothing.
+    Run once a day after P1 has written the record. Reading the same record again proposes nothing new, and a day without a record proposes nothing."""
+    local_day = (moment or datetime.now(timezone.utc)).astimezone(ZoneInfo(config.timezone)).date()
+    base = {"channel_id": config.channel_id, "channel_name": channel_name, "kind": BATCHES_KIND}
+    if not is_working_day(local_day, config):
+        return ChannelBriefResult(**base, status=SKIPPED_NON_WORKING_DAY, detail=f"{local_day} is not a working day for {channel_name}")
+    found = find_record(config.channel_id, local_day, outcomes_dir or outcomes_root())
+    if found is None or found[1] != local_day:
+        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: P1 has no record for {channel_name} on {local_day} yet")
+    done = _propose_batches(found[0], db_path)
+    return ChannelBriefResult(**base, status=BATCHES_PROPOSED, detail=f"read P1's record for {local_day}", batches=done)
 
 
 def _brief_with_tracker(

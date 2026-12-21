@@ -46,7 +46,8 @@ from pm.adapters.teams import get_teams_publisher
 from pm.adapters.tracker import Tracker
 from pm.adapters.tracker_factory import get_tracker
 from pm.approval import report_apply, risk_apply, risk_close_apply, tracker_apply
-from pm.approval.audit import AGENT, AUTO_APPROVER, write_audit
+from pm.approval.audit import AGENT, AUTO_APPROVER, comments_written_by_the_system_since, write_audit
+from pm.approval.gates import GatePolicy, load_gate_policy, report_hold, risk_hold, tracker_hold
 from pm.approval.proposals import (
     BRIEF_PROPOSAL_TYPE,
     DIRECT_MESSAGE_TYPES,
@@ -798,3 +799,59 @@ def auto_approve_and_send(
         details={"edited": False, "automatic": True, "reason": reason},
     )
     return _execute(proposal_id, actor=AUTO_APPROVER, publisher=publisher, policy=policy, store=store, db_path=db_path)
+
+
+def _local_day_start(now: datetime) -> datetime:
+    local = now.astimezone()
+    return local.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _gate_hold(proposal: Proposal, gates: GatePolicy, channel_ids: tuple[str, ...], now: datetime, db_path) -> str | None:
+    """Why the system does not decide this proposal itself, or None. Only the three kinds a gate was removed for are ever considered."""
+    if proposal.type in REPORT_WRITE_TYPES:
+        return report_hold(gates, channel_ids)
+    if proposal.type in RISK_WRITE_TYPES:
+        return risk_hold(gates)
+    if proposal.type in TRACKER_WRITE_TYPES:
+        used = comments_written_by_the_system_since(_local_day_start(now), db_path=db_path)
+        return tracker_hold(gates, proposal, used)
+    return "this kind of proposal is not one a gate was removed for"
+
+
+def auto_apply(
+    proposal_id: str, *, channel_ids: tuple[str, ...] = (), gates: GatePolicy | None = None, store: ProposalStore | None = None,
+    db_path: str | Path = DEFAULT_DB_PATH, risk_log: RiskLogStore | None = None, tracker: Tracker | None = None, now: datetime | None = None,
+) -> ActionResult:
+    """The system approves and carries out a pending weekly report, risk-log entry or tracker batch itself, when the operator has removed that
+    gate (pm.approval.gates) and the rules there allow it; otherwise HELD for a person, exactly as before. It goes through the same checks and the
+    same guarded write as a person's approval, is recorded under the system's own approver id with the reason, and a risk entry gets the default
+    severity marked as defaulted. Nothing is ever sent."""
+    gates = gates if gates is not None else load_gate_policy()
+    store = store or ProposalStore(db_path)
+    now = now or datetime.now(timezone.utc)
+    try:
+        proposal = store.get(proposal_id)
+    except ProposalNotFoundError:
+        return ActionResult(proposal_id, REFUSED, f"no proposal with id {proposal_id!r}")
+    if proposal.status != PENDING:
+        return ActionResult(proposal_id, REFUSED, f"proposal is {proposal.status!r}, not pending")
+    if held := _gate_hold(proposal, gates, channel_ids, now, db_path):
+        return _held(proposal_id, held)
+    write_audit(db_path, actor=AUTO_APPROVER, action="proposal.auto_gate", proposal_id=proposal_id,
+                details={"type": proposal.type, "reason": "the operator removed this approval; the rules allow it"})
+    if proposal.type in REPORT_WRITE_TYPES:
+        return _approve_report(proposal, approver=AUTO_APPROVER, edited_content=None, store=store, db_path=db_path)
+    if proposal.type in RISK_WRITE_TYPES:
+        return _approve_risk_entries(proposal, approver=AUTO_APPROVER, edited_content=None, severity=None, risk_log=risk_log, store=store, db_path=db_path)
+    return _approve_tracker_changes(proposal, approver=AUTO_APPROVER, edited_content=None, tracker=tracker, store=store, db_path=db_path)
+
+
+def auto_apply_made(proposal: Proposal, db_path: str | Path, *, channel_ids: tuple[str, ...] = ()) -> ActionResult | None:
+    """Called when a proposal has just been made: the system decides it if a gate was removed for it. Never raises (the proposal is already made, and
+    the job that made it must not die here); None when nothing applies or it failed, in which case the proposal simply waits for a person."""
+    try:
+        if proposal.type not in REPORT_WRITE_TYPES | RISK_WRITE_TYPES | TRACKER_WRITE_TYPES:
+            return None
+        return auto_apply(proposal.id, channel_ids=channel_ids, db_path=db_path)
+    except Exception:  # noqa: BLE001 - a failure here leaves the proposal pending for a person, as it was
+        return None

@@ -321,5 +321,8 @@ def detect_and_propose(
                 **({"follows_rejected": recalled.proposal.id} if change else {}),
             },
         )
+        from pm.approval.service import auto_apply_made  # here, not at the top: the service imports this module
+
+        auto_apply_made(proposal, db_path)  # recorded by the system when the operator removed that approval (pm.approval.gates); else it waits
         results.append(RiskProposalResult(gap.item_id, proposal.id, True, prose_source, recalled.state))
     return results
