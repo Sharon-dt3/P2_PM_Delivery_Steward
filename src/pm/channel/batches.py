@@ -24,8 +24,8 @@ Nothing here writes to the tracker or the risk log. The two proposals are decide
 batch writes its entries to the risk log (pm.approval.risk_apply); approving the tracker batch writes its items and
 comments to the tracker (pm.approval.tracker_apply).
 
-A tracker that is only read (Jira and Azure DevOps here) gets no tracker batch: approving one could only fail. Its lines are
-skipped with that reason; the risk batch is made as usual.
+A tracker that is only read (Jira here) gets no tracker batch unless PM_PROPOSE_TRACKER_WHEN_READ_ONLY=1 (set here since 20 Dec 2026): approving
+one can then only fail, with the reason, and nothing is written. Without it, its lines are skipped with that reason; the risk batch is made as usual.
 
 A record that was not cleared (the scope/consent flag not true), or is not the published schema, is refused by pm.channel.record
 before anything is planned: zero proposals, and one row in the audit log saying why.
