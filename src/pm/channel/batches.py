@@ -36,6 +36,7 @@ This module imports nothing of P1's; neither does pm.channel.record.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -228,11 +229,20 @@ def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
                 })
             else:
                 skip(TRACKER_SET, line, "names no tracker item")
-    if not view.writable:
+    if not view.writable and not _proposes_when_read_only():
         plan.skipped += [{"set": TRACKER_SET, "message_id": i["reference"]["message_id"], "section": i["reference"]["section"],
                           "reason": "the tracker is read-only here, so no change to it is proposed"} for i in plan.tracker_items]
         plan.tracker_items = []
     return plan
+
+
+PROPOSE_WHEN_READ_ONLY = "PM_PROPOSE_TRACKER_WHEN_READ_ONLY"
+
+
+def _proposes_when_read_only() -> bool:
+    """The operator wants tracker batches proposed even while the tracker is only read (20 Dec 2026): a person reviews them, and approving one is refused
+    with the reason, as it was before 83b37bf. Off unless this is exactly "1"."""
+    return os.environ.get(PROPOSE_WHEN_READ_ONLY, "") == "1"
 
 
 # --- proposing -----------------------------------------------------------------------------------------------------------------------
@@ -308,6 +318,12 @@ def _propose(set_name: str, proposal_type: str, items: list[dict], record: Chann
     )
     write_audit(db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
                 details={"type": proposal_type, "channel_id": record.channel_id, "date": record.date, "items": len(fresh), "left_out_as_already_proposed": len(items) - len(fresh)})
+    try:
+        from pm.approval.service import auto_apply_made  # here, not at the top: the service imports this module
+    except ImportError:  # this consumer must run without P1's code (a test pins it): there the proposal simply waits for a person
+        pass
+    else:
+        auto_apply_made(proposal, db_path)  # decided by the system when the operator removed that approval (pm.approval.gates); else it waits
     return Batch(set_name, proposal.id, True, len(fresh), len(items) - len(fresh))
 
 

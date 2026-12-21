@@ -226,6 +226,25 @@ def test_a_tracker_that_is_only_read_gets_no_tracker_batch_and_the_risk_batch_is
     assert reasons.count("the tracker is read-only here, so no change to it is proposed") == 5
 
 
+def test_the_operator_can_have_tracker_batches_even_while_the_tracker_is_only_read(world, monkeypatch):
+    monkeypatch.setenv("PM_PROPOSE_TRACKER_WHEN_READ_ONLY", "1")
+
+    result = consume(world.file(), replace(world.view, writable=False), db_path=world.db)
+
+    tracker = ProposalStore(world.db).get(result.tracker.proposal_id)
+    assert tracker.status == PENDING and len(tracker.payload["items"]) == 5
+    assert not [s for s in result.skipped if s["set"] == "tracker" and "read-only" in s["reason"]]
+
+
+@pytest.mark.parametrize("text", ["", "0", "true", "yes"])
+def test_only_an_exact_one_proposes_tracker_batches_for_a_read_only_tracker(world, monkeypatch, text):
+    monkeypatch.setenv("PM_PROPOSE_TRACKER_WHEN_READ_ONLY", text)
+
+    result = consume(world.file(), replace(world.view, writable=False), db_path=world.db)
+
+    assert result.tracker.proposal_id is None
+
+
 def test_the_real_trackers_are_only_read_and_the_local_one_is_written():
     assert (JiraTracker.writable, AzureDevOpsTracker.writable, TrackerMock.writable) == (False, False, True)
 
