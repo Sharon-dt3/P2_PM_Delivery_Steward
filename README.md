@@ -244,7 +244,7 @@ Tests and the eval pin the mock tracker, the mock publisher and a frozen risk lo
 
 ### Headline numbers: all nine golden cases
 
-The default run drives the brief through a scripted gateway, so these numbers measure P2's grounding, approval and delta machinery, not a language model: the record's model id says so (`scripted-gateway`) rather than naming a model that was never called. Recorded in `eval/results.jsonl`: run 2026-10-27 08:26:48 UTC, code revision `4dea717`, model id `scripted-gateway`.
+The default run drives the brief through a scripted gateway, so these numbers measure P2's grounding, approval and delta machinery, not a language model: the record's model id says so (`scripted-gateway`) rather than naming a model that was never called. Recorded in `eval/results.jsonl`: run 2026-12-21 11:25:35 UTC, code revision `d74e841`, model id `scripted-gateway`.
 
 | Case | What it measures | Headline | Target | Metrics passing |
 |---|---|---|---|---|
@@ -258,7 +258,7 @@ The default run drives the brief through a scripted gateway, so these numbers me
 | **GC8** Scope and consent refusal | proposals from an outcome record lacking P1's flag; logged refusals | leaked proposals 0, records refused 11 | ≤ 0 / ≥ 11 | 7 of 7 |
 | **GC9** Determinism of facts | facts that differ across two generations of the brief from one snapshot | divergent facts 0 | ≤ 0 | 4 of 4 |
 
-**41 of 41 metrics pass** across the nine cases. Prompts used: `ollama_schema_instructions` v1, `pm08_morning_brief` v4, `pm16_risk_proposal` v1, `pm19_risk_promotion` v1, `pm22_end_of_day_summary` v1, `pm29_weekly_closing` v1, `pm29_weekly_narrative` v1.
+**41 of 41 metrics pass** across the nine cases. Prompts used: `ollama_schema_instructions` v1, `pm08_morning_brief` v4, `pm16_risk_proposal` v1, `pm19_risk_promotion` v1, `pm22_end_of_day_summary` v1, `pm29_weekly_closing` v1, `pm29_weekly_narrative` v1, `pm32_risk_follow_up` v1, `pm32_risk_follow_up_acting` v1, `pm32_risk_follow_up_observing` v1.
 
 #### The same harness on a real model
 
