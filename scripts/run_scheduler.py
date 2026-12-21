@@ -60,7 +60,7 @@ from pm.channelbrief.tracker_section import (
 from pm.jobs.end_of_day_job import run_end_of_day_job
 from pm.jobs.morning_brief_job import run_morning_brief_job
 from pm.scheduling import catch_up as catch_up_on_startup
-from pm.scheduling import risk_gaps, tracker_delta
+from pm.scheduling import risk_agent, risk_gaps, tracker_delta
 from pm.scheduling import weekly_report as weekly
 from pm.scheduling.channel_briefs import (
     add_brief_jobs,
@@ -270,6 +270,9 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     parser.add_argument("--risk-gaps", action="store_true", default=risk_gaps.enabled(),
                         help="with --channel-briefs: once a day, propose a risk-log entry (an approval card) for each blocker that has none and has been blocked longer than "
                              "the configured threshold; nothing is written until a person approves (default: PM_RISK_GAPS=1)")
+    parser.add_argument("--risk-agent", action="store_true", default=risk_agent.enabled(),
+                        help="with --channel-briefs: once a day, a model judges each open risk-log entry and writes down what it would do (observe-only: nothing is "
+                             "posted or proposed; default: PM_RISK_AGENT=1)")
     parser.add_argument("--risk-gaps-gateway", choices=["llm", "scripted"], default="llm",
                         help="who phrases those proposals: the model set by the environment, or the facts in plain order")
     parser.add_argument("--no-catch-up", action="store_true",
@@ -324,6 +327,9 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     gap_config = risk_gaps.add_risk_gap_job(scheduler, entries, db_path=args.db, gateway_kind=args.risk_gaps_gateway) if args.risk_gaps else None
     if args.risk_gaps and gap_config is None:
         print("--risk-gaps needs --channel-briefs: it runs on the first channel's calendar. Nothing was scheduled for it.")
+    agent_config = risk_agent.add_risk_agent_job(scheduler, entries, db_path=args.db) if args.risk_agent else None
+    if args.risk_agent and agent_config is None:
+        print("--risk-agent needs --channel-briefs: it runs on the first channel's calendar. Nothing was scheduled for it.")
     weekly_schedule = weekly.add_weekly_report_job(scheduler, db_path=args.db, gateway=_weekly_gateway(args.weekly_gateway), entries=entries) if args.weekly_report else None
     if args.print_schedule:
         if sample:
