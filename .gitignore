@@ -22,3 +22,7 @@ data/risk_log_baseline.json
 
 # The scheduler heartbeat DEB reads: exists only while the scheduler runs
 data/heartbeat/
+
+# Instances DEB makes: each has its own settings (which name the main ones) and data
+/instances/
+/data/ado_projects.json

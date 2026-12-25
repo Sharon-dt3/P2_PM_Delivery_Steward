@@ -12,8 +12,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from pm.risklog.csv_store import COLUMNS
-from pm.storage.db import DEFAULT_DB_PATH, init_db
+from pm.instance import prepare_data
 
 RISK_LOG = "data/risk_log_azure_devops.csv"
 DEFAULT_CHANNEL = "p1-agent-test"  # on Colombo time, the day in which the proof-of-concept data moves
@@ -69,11 +68,7 @@ def write_instance(source_env: Path, folder: Path, channel: str = DEFAULT_CHANNE
     if target.exists():
         raise SetupRefused(f"{target} already exists; it is left as it is")
     settings = instance_settings(dotenv_values(source_env), channel)
-    risk_log = folder / RISK_LOG
-    risk_log.parent.mkdir(parents=True, exist_ok=True)
-    if not risk_log.exists():
-        risk_log.write_text(",".join(COLUMNS) + "\n", encoding="utf-8")
-    init_db(folder / DEFAULT_DB_PATH)  # applies only what is not applied yet
+    prepare_data(folder, RISK_LOG)
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.writelines(_line(name, value) for name, value in settings.items())

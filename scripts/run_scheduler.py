@@ -17,6 +17,7 @@
   --tracker-evening   the end-of-day summary of each channel reports what changed in the tracker that day, before the chat. It replaces the separate
                       tracker-delta post, which is then not scheduled
   --mode log-only|live  the one switch DEB uses: log-only sends nothing to Teams
+  --instance FOLDER   one project's own P2: its own settings and data in FOLDER, the sign-ins from the main .env (pm.instance)
 
 The job only PROPOSES the brief. What happens next is the approval gate: you
 approve it (scripts/approve.py), or, if PM_AUTO_APPROVE=1, the system does when
@@ -57,6 +58,7 @@ from pm.channelbrief.tracker_section import ENV_ENABLED as ENV_MORNING_FROM_TRAC
 from pm.channelbrief.tracker_section import (
     ENV_EVENING_ENABLED as ENV_EVENING_FROM_TRACKER,
 )
+from pm.instance import InstanceRefused, entered
 from pm.jobs.end_of_day_job import run_end_of_day_job
 from pm.jobs.morning_brief_job import run_morning_brief_job
 from pm.scheduling import catch_up as catch_up_on_startup
@@ -237,7 +239,12 @@ def _run_one_job(args, config: ProjectScheduleConfig, moment: datetime, channels
 
 
 def main(argv: list[str] | None = None, *, block: bool = True) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    try:
+        instance = entered(argv)  # before the options below are read: their defaults come from an instance's settings
+    except InstanceRefused as error:
+        print(f"{error}. Nothing was started.")
+        return 2
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], parents=[instance])
     parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
     parser.add_argument("--gateway", choices=["llm", "scripted"], default="llm")
     mode = parser.add_mutually_exclusive_group()

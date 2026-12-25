@@ -1,0 +1,27 @@
+# What an instance made for an Azure DevOps project reads it with, when the project has no mapping file of its own in config/azure_devops/.
+# Only the project's name, its item id prefix and its work item types are worked out; the rest is this, the state names of Azure DevOps' own processes
+# (Agile, Scrum, Basic, CMMI). A project with states of its own shows them as UNMAPPED until it is given its own mapping file (docs/azure_devops_mapping.md).
+
+statuses:
+  backlog: ["New", "To Do", "Proposed", "Approved"]
+  in_progress: ["Active", "In Progress", "Committed", "Doing"]
+  in_review: ["Resolved", "In Review", "Testing"]
+  blocked: ["Blocked", "On Hold"]
+  done: ["Closed", "Done"]
+
+attributes:
+  epic_name: {kind: field, field: System.Tags}
+  task_id: {kind: field, field: System.Id}
+  task_description: {kind: field, field: System.Title}
+  assigned_to: {kind: field, field: System.AssignedTo}
+  status: {kind: field, field: System.State}
+  parent: {kind: field, field: System.Parent}
+  sprint_no: {kind: field, field: System.IterationPath}
+  estimated_effort: {kind: field, field: Microsoft.VSTS.Scheduling.OriginalEstimate, unit: hours}
+  actual_effort: {kind: field, field: Microsoft.VSTS.Scheduling.CompletedWork, unit: hours}
+  effort_to_complete: {kind: field, field: Microsoft.VSTS.Scheduling.RemainingWork, unit: hours}
+  feature_name: {kind: item-model}
+  effort_at_completion: {kind: calculated}
+  variance: {kind: calculated}
+  capacity: {kind: calculated}
+  variance_reason: {kind: no-source}

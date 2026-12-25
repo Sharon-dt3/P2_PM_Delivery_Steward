@@ -13,6 +13,7 @@ to exist outside prompts/.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,8 +62,9 @@ class PromptRegistry:
     a silently-substituted string.
     """
 
-    def __init__(self, prompts_dir: str | Path = DEFAULT_PROMPTS_DIR) -> None:
-        self.prompts_dir = Path(prompts_dir)
+    def __init__(self, prompts_dir: str | Path | None = None) -> None:
+        # SPINE_PROMPTS_DIR names the folder for a program that works from somewhere else than its repository
+        self.prompts_dir = Path(prompts_dir or os.environ.get("SPINE_PROMPTS_DIR") or DEFAULT_PROMPTS_DIR)
 
     def get(self, capability: str, version: str | None = None) -> Prompt:
         capability_dir = self.prompts_dir / capability

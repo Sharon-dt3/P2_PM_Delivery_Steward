@@ -4,7 +4,8 @@
   evening   P1's daily digest time + EVENING_AFTER_DIGEST_MINUTES: P1 writes the day's outcome record after its digest, so the evening
             summary of the day waits for it (a channel whose digest is 17:30 gets 17:45), never reads a record that is not written yet
 
-Channels are named (P1's display_name, e.g. "p1-agent-test") or given by id, and must be on P1's allowlist.
+Channels are named (P1's display_name, e.g. "p1-agent-test") or given by id, and must be on P1's allowlist or named by this P2 itself
+(pm.scheduling.own_channels, how an instance posts to the channel picked for it).
 
 The same channels are where the other scheduled posts go (the tracker delta, gap detection), so listing them (channel_entries) is separate from scheduling the
 briefs (add_channel_brief_jobs): a scheduler started with --tracker-only lists them and schedules a brief only when the tracker is to be in it.
@@ -29,6 +30,7 @@ from pm.scheduling.config import (
     ProjectScheduleConfig,
     default_project_schedule_config,
 )
+from pm.scheduling.own_channels import own_calendar, own_channels
 from pm.storage.db import DEFAULT_DB_PATH
 
 MORNING_AT = time(8, 0)
@@ -88,11 +90,14 @@ class UnknownChannel(ValueError):
 
 
 def resolve_channel(name_or_id: str, config_dir: str | Path = P1_CHANNEL_CONFIG_DIR) -> tuple[str, str]:
-    """(channel id, display name) for a channel given by P1 display name (any case) or id. Raises UnknownChannel for anything not allowlisted."""
+    """(channel id, display name) for a channel given by display name (any case) or id. Raises UnknownChannel for anything neither named here nor allowlisted."""
     from p1.config.loader import ChannelConfigStore
 
-    store = ChannelConfigStore(config_dir)
     wanted = name_or_id.strip().lower()
+    for channel_id, display in own_channels().items():
+        if wanted in (channel_id.lower(), display.lower()):
+            return channel_id, display
+    store = ChannelConfigStore(config_dir)
     for channel_id in store.list_allowlisted_channels():
         cfg = store.get_channel_config(channel_id)
         if wanted in (channel_id.lower(), cfg.display_name.strip().lower()):
@@ -103,6 +108,11 @@ def resolve_channel(name_or_id: str, config_dir: str | Path = P1_CHANNEL_CONFIG_
 def channel_schedule_config(channel_id: str, config_dir: str | Path = P1_CHANNEL_CONFIG_DIR) -> ProjectScheduleConfig:
     from p1.config.loader import ChannelConfigStore
 
+    if channel_id in own_channels():
+        timezone, working_days, evening_at = own_calendar()
+        return ProjectScheduleConfig(
+            channel_id=channel_id, timezone=timezone, working_days=working_days, morning_brief_time=MORNING_AT, end_of_day_time=evening_at,
+        )
     digest = ChannelConfigStore(config_dir).get_channel_config(channel_id).daily_digest_time
     evening = (datetime.combine(date(2000, 1, 1), digest) + timedelta(minutes=EVENING_AFTER_DIGEST_MINUTES)).time().replace(second=0, microsecond=0)
     return default_project_schedule_config(channel_id=channel_id, config_dir=config_dir, morning_brief_time=MORNING_AT, end_of_day_time=evening)

@@ -60,6 +60,7 @@ NO_DATA = "no_data"  # nothing real to make a brief from: nothing is proposed
 RECORD_NOT_WRITTEN_YET = "record_not_written_yet"  # why a NO_DATA brief had nothing: P1 has not written the day's record, which may still come
 ENV_LABEL = "PM_CHANNEL_BRIEF_LABEL"
 ENV_BATCHES = "PM_CHANNEL_BATCHES"  # "0" turns off proposing the tracker and risk batches from the record (default: on)
+ENV_CHAT = "PM_BRIEF_CHAT"  # "0" leaves the channel's chat out of the brief: it is then made from the tracker alone (default: on)
 
 logger = logging.getLogger(__name__)
 
@@ -108,23 +109,26 @@ def run_channel_brief_job(
     if not dry_run:
         follow_the_log(db_path)  # both parts of the message read the database's copy of the risk log
     facts, record_problem, record_code = None, "", ""
-    try:
-        facts = compute_channel_brief_facts(
-            config.channel_id, channel_name, kind, local_day, db_path=db_path, outcomes_dir=outcomes_dir, directory=directory,
-            repos=repos_for(channel_name, config.channel_id), timezone=config.timezone,
-        )
-    except NoUsableRecord as exc:
-        if exc.code not in ("no_record", RECORD_NOT_WRITTEN_YET):  # a refused record is P1 withholding consent: leave the same row P2's other readers leave
-            _log_refused(db_path, config.channel_id, local_day, exc)
-        record_problem, record_code = exc.reason, exc.code
+    chat = os.environ.get(ENV_CHAT, "1") != "0"
+    if chat:
+        try:
+            facts = compute_channel_brief_facts(
+                config.channel_id, channel_name, kind, local_day, db_path=db_path, outcomes_dir=outcomes_dir, directory=directory,
+                repos=repos_for(channel_name, config.channel_id), timezone=config.timezone,
+            )
+        except NoUsableRecord as exc:
+            if exc.code not in ("no_record", RECORD_NOT_WRITTEN_YET):  # a refused record is P1 withholding consent: leave the same row P2's other readers leave
+                _log_refused(db_path, config.channel_id, local_day, exc)
+            record_problem, record_code = exc.reason, exc.code
 
     if tracker:
         return _brief_with_tracker(
             config, base, facts, record_problem, moment=resolved_moment, local_date=local_day.isoformat(),
-            db_path=db_path, publisher=publisher, policy=policy, dry_run=dry_run, batches=batches,
+            db_path=db_path, publisher=publisher, policy=policy, dry_run=dry_run, batches=batches, chat=chat,
         )
     if facts is None:
-        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {record_problem}", record_code=record_code)
+        why = record_problem or "the chat is left out and the tracker was not asked for"
+        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {why}", record_code=record_code)
 
     label = os.environ.get(ENV_LABEL, "")
     message = render_message(facts, label=label)
@@ -143,7 +147,7 @@ def run_channel_brief_job(
 
 def _brief_with_tracker(
     config, base, facts: ChannelBriefFacts | None, record_problem: str, *, moment: datetime, local_date: str,
-    db_path, publisher, policy, dry_run: bool, batches: bool,
+    db_path, publisher, policy, dry_run: bool, batches: bool, chat: bool,
 ) -> ChannelBriefResult:
     section: TrackerSection | None = None
     tracker_problem = ""
@@ -167,7 +171,7 @@ def _brief_with_tracker(
     label = os.environ.get(ENV_LABEL, "") or config.message_label
     message = render_with_tracker(
         kind, section.tracker_name if section else tracker_name(), local_date, tracker_content=section.content if section else None,
-        tracker_missing=tracker_problem, facts=facts, chat_missing=record_problem, label=label,
+        tracker_missing=tracker_problem, facts=facts, chat_missing=record_problem, label=label, chat=chat,
     )
     made_from = " and ".join(filter(None, (section and section.tracker_name, facts and f"P1's record for {facts.record_date}")))
     if dry_run:

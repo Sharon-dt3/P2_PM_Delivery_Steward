@@ -17,6 +17,7 @@ from pm.adapters.tracker_factory import get_tracker
 from pm.approval.audit import AGENT, write_audit
 from pm.approval.proposals import BRIEF_PROPOSAL_TYPE, EOD_PROPOSAL_TYPE
 from pm.channelbrief.facts import MORNING, ChannelBriefFacts
+from pm.channelbrief.identity import identify
 from pm.channelbrief.render import evidence_lines, render_message
 from pm.channelbrief.tracker_section import TrackerSection
 from pm.storage.db import DEFAULT_DB_PATH
@@ -64,7 +65,7 @@ def propose_channel_brief(
     target = target_channel or facts.channel_id
 
     def build():
-        content = link_items(render_message(facts, label=label), get_tracker(db_path=db_path))
+        content = identify(link_items(render_message(facts, label=label), get_tracker(db_path=db_path)), target)
         lines = evidence_lines(facts)
         payload = {**_payload(facts.channel_id, facts.channel_name, target, facts.local_date, content, "channel_record"), "record_date": facts.record_date}
         audit = {"source": "channel_record", "record_date": facts.record_date, "sources": facts.sources}
@@ -83,7 +84,7 @@ def propose_with_tracker(
     source = "+".join(name for name, part in (("tracker", section), ("channel_record", facts)) if part is not None)
 
     def build():
-        content = link_items(message, get_tracker(db_path=db_path))
+        content = identify(link_items(message, get_tracker(db_path=db_path)), target)
         lines = (section.lines if section else []) + (evidence_lines(facts) if facts else [])
         payload = _payload(channel_id, channel_name, target, local_date, content, source)
         audit: dict = {"source": source}

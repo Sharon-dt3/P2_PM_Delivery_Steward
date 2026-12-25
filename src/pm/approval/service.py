@@ -65,6 +65,7 @@ from pm.risk.closing import RISK_CLOSE_PROPOSAL_TYPE
 from pm.risk.proposals import RISK_PROPOSAL_TYPE
 from pm.risklog.csv_store import CsvRiskLog
 from pm.scheduling.config import P1_CHANNEL_CONFIG_DIR
+from pm.scheduling.own_channels import own_channels
 from pm.storage.db import DEFAULT_DB_PATH
 
 # What this service can carry out. A message is posted or sent (a brief, an end-of-day summary, a reminder, an escalation); a risk-log
@@ -116,7 +117,7 @@ class PendingApproval:
 
 def load_approval_policy(config_dir: str | Path = P1_CHANNEL_CONFIG_DIR) -> ApprovalPolicy:
     """Approvers are the comma-separated ids in PM_APPROVER_IDS (none by
-    default); the channel allowlist is P1's own (config/channels). Auto-approve
+    default); the channel allowlist is P1's own (config/channels) and the channels this P2 names itself. Auto-approve
     is on only when PM_AUTO_APPROVE is exactly "1"; its first-approval rule is
     on unless PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN is exactly "0"."""
     from p1.config.loader import ChannelConfigStore
@@ -124,7 +125,7 @@ def load_approval_policy(config_dir: str | Path = P1_CHANNEL_CONFIG_DIR) -> Appr
     raw = os.environ.get("PM_APPROVER_IDS", "")
     return ApprovalPolicy(
         approver_ids=frozenset(part.strip() for part in raw.split(",") if part.strip()),
-        allowlisted_channel_ids=ChannelConfigStore(config_dir).list_allowlisted_channels(),
+        allowlisted_channel_ids=[*ChannelConfigStore(config_dir).list_allowlisted_channels(), *own_channels()],
         auto_approve=os.environ.get("PM_AUTO_APPROVE", "") == "1",
         auto_approve_requires_first_human=os.environ.get("PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN", "1") != "0",
     )

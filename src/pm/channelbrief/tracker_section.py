@@ -46,6 +46,7 @@ from pm.storage.db import DEFAULT_DB_PATH
 ENV_ENABLED = "PM_MORNING_FROM_TRACKER"
 ENV_EVENING_ENABLED = "PM_EVENING_FROM_TRACKER"
 ENV_PROJECTS = "PM_MORNING_BRIEF_PROJECTS"
+ENV_WITHOUT_SPRINT = "PM_BRIEF_WITHOUT_SPRINT"  # "1": one project with no sprint running still has a brief, of what is blocked, under way or just done
 _TRACKER_NAMES = {"jira": "Jira", "azure_devops": "Azure DevOps", "mock": "the sample tracker"}
 
 
@@ -92,13 +93,15 @@ def _wanted(snapshot: ProjectSnapshot, projects: frozenset[str]) -> list:
 
 
 def in_hand(snapshot: ProjectSnapshot, projects: frozenset[str]) -> ProjectSnapshot:
-    """The snapshot cut down to the work in hand on its own day. Raises NoTrackerBrief when there is none: within one project, when no sprint is running."""
+    """The snapshot cut down to the work in hand on its own day. Raises NoTrackerBrief when there is none: within one project, when no sprint is running
+    (unless PM_BRIEF_WITHOUT_SPRINT says to report what is blocked, under way or just done instead)."""
     today = _day(snapshot)
     day = today.isoformat()
     running = {sprint.id for sprint in snapshot.sprints if sprint.start_date <= day <= sprint.end_date}
     wanted = _wanted(snapshot, projects)
     where = f" in {', '.join(sorted(projects))}" if projects else ""
-    if spans_projects(wanted):
+    sprintless = os.environ.get(ENV_WITHOUT_SPRINT) == "1" and not any(item.sprint_id in running for item in wanted)
+    if spans_projects(wanted) or sprintless:
         items = [item for item in wanted if in_view(item, today, running)]
         if not items:
             raise NoTrackerBrief(f"nothing is in hand on {day}{where}")
