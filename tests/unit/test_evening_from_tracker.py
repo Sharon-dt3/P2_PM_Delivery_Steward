@@ -69,6 +69,20 @@ def test_every_change_section_is_there_and_an_empty_one_says_so(seeded_db_path, 
     assert "- none recorded" in result.message
 
 
+def test_a_summary_still_to_come_holds_the_brief_back_even_when_the_tracker_has_news(seeded_db_path, outcomes, p1):
+    outcomes("2026-09-15", updates=[evidence("m1", "Yesterday.")])
+
+    held = run(seeded_db_path, outcomes, p1, hold_for_record=True)
+
+    assert held.status == job.NO_DATA and held.record_code == job.RECORD_NOT_WRITTEN_YET and held.proposal_id is None
+    assert ProposalStore(seeded_db_path).list_by_status(PENDING) == []
+
+    outcomes("2026-09-16", decisions=[evidence("m2", "We agreed.")])
+    made = run(seeded_db_path, outcomes, p1, hold_for_record=True)
+
+    assert made.status == job.PROPOSED_FROM_RECORD and "We agreed." in made.message
+
+
 def test_a_day_with_no_change_still_goes_out_when_the_chat_has_a_record(seeded_db_path, outcomes, p1):
     outcomes("2026-09-17", updates=[evidence("m1", "Wrote the notes.")])
 

@@ -59,6 +59,7 @@ from pm.storage.db import DEFAULT_DB_PATH
 PROPOSED_FROM_RECORD = "proposed_from_record"  # a brief was made and proposed (from the record, the tracker or both)
 SKIPPED_NON_WORKING_DAY = "skipped_non_working_day"
 NO_DATA = "no_data"  # nothing real to make a brief from: nothing is proposed
+RECORD_NOT_WRITTEN_YET = "record_not_written_yet"  # why a NO_DATA brief had nothing: P1 has not written the day's record, which may still come
 ENV_LABEL = "PM_CHANNEL_BRIEF_LABEL"
 ENV_BATCHES = "PM_CHANNEL_BATCHES"  # "0" turns off proposing the tracker and risk batches from the record (default: on)
 
@@ -77,6 +78,7 @@ class ChannelBriefResult:
     delivery_status: str = NOT_ATTEMPTED
     delivery_detail: str = ""
     proposal_id: str | None = None
+    record_code: str = ""  # RECORD_NOT_WRITTEN_YET while a brief is held for the day's record; "" otherwise
     skip_reason: str = ""  # for NO_DATA with nothing broken, why there was nothing to say; the run is then recorded as skipped, not failed
     batches: str = ""  # what proposing the tracker and risk batches from the same record did: off | error | refused | a sentence
 
@@ -96,10 +98,12 @@ def run_channel_brief_job(
     dry_run: bool = False,
     tracker: bool = False,
     batches: bool = True,
+    hold_for_record: bool = False,
 ) -> ChannelBriefResult:
     """`config` carries the channel's own timezone and working days (from P1's channel config); `kind` is "morning" or "evening".
     Idempotent: a second run for the same channel, day and kind finds the proposal the first made. `dry_run` makes the message and
-    proposes nothing."""
+    proposes nothing. `hold_for_record` proposes nothing while P1's record for the day is still to come, even when the tracker has news, so
+    that the brief can be asked for again once the record is there."""
     resolved_moment = moment or datetime.now(timezone.utc)
     local_day = resolved_moment.astimezone(ZoneInfo(config.timezone)).date()
     base = {"channel_id": config.channel_id, "channel_name": channel_name, "kind": kind}
@@ -118,6 +122,9 @@ def run_channel_brief_job(
         if exc.code not in ("no_record", "record_not_written_yet"):  # a refused record is P1 withholding consent: leave the same row P2's other readers leave
             _log_refused(db_path, config.channel_id, local_day, exc)
         record_problem, record_code = exc.reason, exc.code
+
+    if hold_for_record and record_code == RECORD_NOT_WRITTEN_YET:
+        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed yet: {record_problem}", record_code=record_code)
 
     if tracker:
         return _brief_with_tracker(
