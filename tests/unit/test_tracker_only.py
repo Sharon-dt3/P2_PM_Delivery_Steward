@@ -137,3 +137,41 @@ def test_the_weekly_draft_is_a_tracker_job_and_can_be_made_on_its_own(runner, se
 
     out = capsys.readouterr().out
     assert code == 0 and "weekly report: proposed" in out, out
+
+
+@pytest.mark.parametrize(
+    ("flags", "watched"),
+    [
+        (["--tracker-evening"], {"tracker": True}),
+        ([], {}),
+        (["--tracker-only", "--tracker-evening"], {"tracker": True, "batches": False}),
+        (["--tracker-only", "--tracker-morning"], None),  # no evening brief of its own, so nothing to send early
+    ],
+)
+def test_a_running_scheduler_watches_for_the_summary_with_the_evening_briefs_own_options(
+    runner, monkeypatch, tmp_path, seeded_db_path, flags, watched,
+):
+    monkeypatch.setenv("PM_HEARTBEAT_PATH", str(tmp_path / "beat"))
+    for name in ("PM_EVENING_FROM_TRACKER", "PM_MORNING_FROM_TRACKER", "PM_TRACKER_DELTA", "PM_RISK_GAPS", "PM_WEEKLY_REPORT", "PM_RISK_AGENT"):
+        monkeypatch.delenv(name, raising=False)
+    calls = []
+    monkeypatch.setattr(runner, "watch_for_summaries", lambda entries, **options: calls.append(([n for _, n in entries], options)))
+
+    def stop(_seconds):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner._time, "sleep", stop)
+    monkeypatch.setattr(runner, "stop_waiting", lambda: None)
+
+    code = runner.main(["--channel-briefs", CHANNEL, "--db", str(seeded_db_path), "--gateway", "scripted", "--no-catch-up", *flags])
+
+    assert code == 0
+    assert calls == ([] if watched is None else [([CHANNEL], {"db_path": str(seeded_db_path), **watched})])
+
+
+@pytest.mark.parametrize(("setting", "scheduled"), [("1", True), ("", False)])
+def test_the_batches_job_is_scheduled_only_where_the_operator_asked_for_it(seeded_db_path, setting, scheduled):
+    code, out = schedule(seeded_db_path, "--tracker-only", "--channel-briefs", CHANNEL, PM_TRACKER_ONLY_BATCHES=setting)
+
+    assert code == 0
+    assert ("batches are proposed from this channel's chat once a day" in out) is scheduled

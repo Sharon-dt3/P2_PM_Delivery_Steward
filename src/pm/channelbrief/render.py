@@ -160,6 +160,16 @@ def render_with_tracker(
     return (format_brief_message if kind == MORNING else format_summary_message)(label, local_date, "\n".join(out))
 
 
+def render_quiet(kind: str, local_date: str, *, tracker_name: str = "", tracker_note: str = "", chat: bool = True, label: str = "") -> str:
+    """The short note for a day with nothing to report, so that the day is not silently missed. `tracker_name` is "" for a brief made from the chat alone."""
+    out = []
+    if tracker_name:
+        out += [f"**From {tracker_name}**", "", f"{tracker_note[:1].upper()}{tracker_note[1:]}."]
+    if chat:
+        out += ([""] if out else []) + ["**From the team chat**", "", "No work summary is available."]
+    return (format_brief_message if kind == MORNING else format_summary_message)(label, local_date, "\n".join(out))
+
+
 def evidence_lines(facts: ChannelBriefFacts) -> list[dict]:
     """Every line the message carries, with the message it rests on, in the shape a proposal keeps (what the agent proposed, untouched)."""
     lines = [{"section": line.section, "reference_id": line.message_id, "text": line.text, "quote": line.quote} for line in facts.lines()]

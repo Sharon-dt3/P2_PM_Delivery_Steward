@@ -65,10 +65,12 @@ from pm.scheduling import catch_up as catch_up_on_startup
 from pm.scheduling import risk_agent, risk_gaps, tracker_delta
 from pm.scheduling import weekly_report as weekly
 from pm.scheduling.channel_briefs import (
+    add_batch_jobs,
     add_brief_jobs,
     add_channel_brief_jobs,
     channel_entries,
     stop_waiting,
+    watch_for_summaries,
 )
 from pm.scheduling.clock import (
     parse_at,
@@ -184,7 +186,9 @@ def _print_channels(scheduler, entries, *, tracker_only: bool, tracker_morning: 
     for channel_config, name in entries:
         print(f"Channel {name} ({channel_config.timezone}); working days: {', '.join(channel_config.working_days)}")
         label = channel_config.message_label.strip()
-        print("  tracker only: nothing is proposed from this channel's chat" + (f"; posts are labelled {label}" if label else ""))
+        chat = ("tracker and risk batches are proposed from this channel's chat once a day, after P1's record (nothing is posted for them)"
+                if os.environ.get("PM_TRACKER_ONLY_BATCHES", "") == "1" else "nothing is proposed from this channel's chat")
+        print(f"  tracker only: {chat}" + (f"; posts are labelled {label}" if label else ""))
         for kind, at in ((MORNING, channel_config.morning_brief_time), (EVENING, channel_config.end_of_day_time)):
             job = scheduler.get_job(f"pm:channel_{kind}:{channel_config.channel_id}")
             if job is not None:
@@ -315,10 +319,12 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     scheduler = build_scheduler([config] if sample else [], _gateway(args.gateway), db_path=args.db)
     if args.tracker_only:
         entries = channel_entries(channels)
-        # a brief carries the chat too, but nothing is proposed from the chat: the first P2 does that
+        # a brief carries the chat too, but no brief proposes anything from the chat here; PM_TRACKER_ONLY_BATCHES=1 adds one job a day that does
         for kind, wanted in ((MORNING, args.tracker_morning), (EVENING, args.tracker_evening)):
             if wanted:
                 add_brief_jobs(scheduler, entries, kind, db_path=args.db, tracker=True, batches=False)
+        if os.environ.get("PM_TRACKER_ONLY_BATCHES", "") == "1":  # the operator wants this P2 to propose the batches too (see add_batch_jobs)
+            add_batch_jobs(scheduler, entries, db_path=args.db)
     else:
         entries = add_channel_brief_jobs(
             scheduler, channels, db_path=args.db, morning_tracker=args.tracker_morning, evening_tracker=args.tracker_evening,
@@ -373,6 +379,10 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
         scheduler.shutdown(wait=False)
         heartbeat.remove()
         return 0
+    if not args.tracker_only or args.tracker_evening:  # the same channels and options as the evening brief's own job, from the digest time on
+        options = {"tracker": True} if args.tracker_evening else {}
+        if watch_for_summaries(entries, db_path=args.db, **options, **({"batches": False} if args.tracker_only else {})):
+            print("The evening brief is made as soon as the day's work summary is saved; its own time is the backstop (PM_EVENING_EARLY=0 turns this off).")
     try:
         while True:
             _time.sleep(HEARTBEAT_SECONDS)

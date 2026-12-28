@@ -81,7 +81,7 @@ def propose_with_tracker(
     """A morning brief or end-of-day summary made with the tracker: its tracker part, the chat part when there is one, as one message. Both are written by code from recorded
     facts, so nothing in it can have been dropped as ungrounded."""
     target = target_channel or channel_id
-    source = "+".join(name for name, part in (("tracker", section), ("channel_record", facts)) if part is not None)
+    source = "+".join(name for name, part in (("tracker", section), ("channel_record", facts)) if part is not None) or "nothing_to_report"
 
     def build():
         content = identify(link_items(message, get_tracker(db_path=db_path)), target)
