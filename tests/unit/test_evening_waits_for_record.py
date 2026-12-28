@@ -6,7 +6,12 @@ from datetime import timedelta
 
 import pytest
 
-from pm.jobs.channel_brief_job import NO_DATA, PROPOSED_FROM_RECORD, RECORD_NOT_WRITTEN_YET, ChannelBriefResult
+from pm.jobs.channel_brief_job import (
+    NO_DATA,
+    PROPOSED_FROM_RECORD,
+    RECORD_NOT_WRITTEN_YET,
+    ChannelBriefResult,
+)
 from pm.scheduling import channel_briefs
 from pm.scheduling.channel_briefs import evening_wait, run_evening_brief
 
@@ -23,10 +28,11 @@ class Job:
     """Stands in for the brief job: gives each answer in turn, then the last again, and counts the asks."""
 
     def __init__(self, *answers: ChannelBriefResult) -> None:
-        self.answers, self.asked = list(answers), 0
+        self.answers, self.asked, self.held = list(answers), 0, []
 
     def __call__(self, *args, **kwargs) -> ChannelBriefResult:
         self.asked += 1
+        self.held.append(kwargs.get("hold_for_record"))
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
 
@@ -75,6 +81,13 @@ def test_it_gives_up_when_the_wait_is_over_and_returns_what_it_last_found(job) -
     assert (made.asked, clock.slept) == (4, [300, 300, 300])  # the first ask, then one every five minutes until fifteen have passed
 
 
+def test_the_brief_is_held_back_until_the_wait_is_over_and_then_goes_with_what_there_is(job) -> None:
+    made = job(NOT_YET, NOT_YET, NOT_YET, MADE)
+
+    assert run(Time(), wait=timedelta(minutes=15)) is MADE
+    assert made.held == [True, True, True, False]
+
+
 @pytest.mark.parametrize("code", ["no_record", "record_refused", ""])
 def test_a_brief_with_nothing_for_another_reason_does_not_wait(job, code: str) -> None:
     made = job(result(NO_DATA, code))
@@ -101,6 +114,7 @@ def test_a_run_for_a_given_moment_never_waits_because_the_day_is_over(job) -> No
     run(clock, moment=object())
 
     assert (made.asked, clock.slept) == (1, [])
+    assert made.held == [None]  # nothing is held back: what there is goes out
 
 
 def test_waiting_turned_off_does_not_wait(job, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,7 +131,9 @@ def test_the_scheduler_closing_ends_the_wait_at_once(job) -> None:
     made = job(NOT_YET)
     clock = Time(closing_after=1)
 
-    assert run(clock).status == NO_DATA
+    ended = run(clock)
+
+    assert ended.status == NO_DATA and ended.skip_reason.startswith("stopped while waiting")
     assert (made.asked, len(clock.slept)) == (1, 1)
 
 

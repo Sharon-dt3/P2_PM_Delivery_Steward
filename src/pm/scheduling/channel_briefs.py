@@ -18,13 +18,18 @@ import logging
 import os
 import threading
 import time as _time
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from spine.scheduling.scheduler import ScheduleSpec, add_scheduled_jobs
 
 from pm.channelbrief.facts import EVENING, MORNING
-from pm.jobs.channel_brief_job import NO_DATA, RECORD_NOT_WRITTEN_YET, run_channel_brief_job
+from pm.jobs.channel_brief_job import (
+    NO_DATA,
+    RECORD_NOT_WRITTEN_YET,
+    run_channel_brief_job,
+)
 from pm.scheduling.config import (
     P1_CHANNEL_CONFIG_DIR,
     ProjectScheduleConfig,
@@ -64,20 +69,22 @@ def evening_wait() -> timedelta | None:
 
 @functools.wraps(run_channel_brief_job)
 def run_evening_brief(*args, wait: timedelta | None = None, every: float = EVENING_ASK_EVERY_SECONDS, sleep=_STOPPING.wait, clock=_time.monotonic, **kwargs):
-    """The evening brief as the scheduler fires it. P1 writes the day's record after its digest, and when the brief's time comes first the brief has nothing to
-    work from (NO_DATA, record_not_written_yet). Fired by the clock, it asks again every few minutes until the record is there or `wait` has passed, then
-    returns the last result; the same job, so the catch-up ledger sees one run. A run made for a given moment (a catch-up, a full cycle, a hand run) never
-    waits: P1's record for a day that is over will not change by waiting."""
-    result = run_channel_brief_job(*args, **kwargs)
+    """The evening brief as the scheduler fires it. P1 writes the day's record after its digest, which can be later than the brief's own time. Fired by the
+    clock, the brief proposes nothing while that record is still to come, with or without tracker news, and asks again every few minutes. When `wait` has
+    passed it goes out with what there is, saying the chat is missing. It is the same job throughout, so the catch-up ledger sees one run. A run made for a
+    given moment (a catch-up, a full cycle, a hand run) never waits: P1's record for a day that is over will not change by waiting."""
     limit = evening_wait() if wait is None else wait
     if kwargs.get("moment") is not None or not limit:
-        return result
+        return run_channel_brief_job(*args, **kwargs)
     deadline = clock() + limit.total_seconds()
-    while _is_waiting_for_record(result) and clock() < deadline:
+    holding = True
+    result = run_channel_brief_job(*args, **kwargs, hold_for_record=holding)
+    while holding and _is_waiting_for_record(result):
         logger.info("%s: P1's record for the day is not written yet; asking again in %s seconds", result.channel_name, every)
         if sleep(every):  # the scheduler is closing
-            break
-        result = run_channel_brief_job(*args, **kwargs)
+            return replace(result, skip_reason="stopped while waiting for the day's work summary; the next start makes this brief up")
+        holding = clock() < deadline
+        result = run_channel_brief_job(*args, **kwargs, hold_for_record=holding)
     return result
 
 
