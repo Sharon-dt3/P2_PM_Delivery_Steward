@@ -18,9 +18,30 @@ The folder's `.env` holds only what differs from the main one:
 | `PM_AGENT_NAME`, `PM_PROJECT_NAME` | said above and below every report |
 
 Everything else is fixed in `src/pm/instance.py`: it works from its own folder (database, risk log, reports, logs), posts the tracker's morning brief
-(08:00), end-of-day changes (17:45), risk gaps and the weekly report (Friday 18:00), Monday to Friday, and reads no chat. A project with no sprint
+(08:00), end-of-day changes (17:45), risk gaps and the weekly report (Friday 18:00), Monday to Friday. A project with no sprint
 running is briefed on what is blocked, under way or just done. When nothing is in hand there is no brief.
 It takes nothing about channels or projects from the main file.
+
+## Its channel's messages
+
+An instance reads no channel itself. When a work summarizer reads the channel it was given (added in DEB, or one of the first channels), the briefs carry
+what was said, and the lines become proposals: a risk-log entry for a blocker, and a change to the tracker where the tracker can be written. The
+summarizer is looked for on every run (`pm.channel.summarizer`), so one added later needs no restart. With none, the briefs come from the tracker alone.
+A line naming another project's item is left out. In a channel that several projects share, a blocker naming no item is left out too, since it cannot be
+told whose it is. No commitment reminders or escalations are sent (they are off in the main agent too).
+
+## Its commits
+
+`PM_PROJECT_REPOS` in the instance's `.env` names its repositories (`github:owner/name`, comma separated; DEB writes it when the channel is chosen). The
+day's commits of everyone are listed in the briefs, with the chat when there is a summarizer and on their own when there is not. A private repository is
+read only if this Mac is signed in to GitHub for it.
+
+## Approval cards
+
+A new risk-log entry is not recorded until one of the project's approvers (`PM_APPROVER_IDS`) says so (`PM_AUTO_RECORD_RISKS=0`; put `1` in the
+instance's `.env` to record them without asking). An instance has no card service of its own: the main one answers for every folder under `instances/`
+(`PM_INSTANCE_CARDS`, `pm.api.instance_cards`). Each card says which project it is and names a `recipient`, and a button press is decided with that
+project's own approvers and risk log.
 
 `scripts/approve.py --instance <folder>` decides its proposals; `scripts/pm_test_message.py --instance <folder> --channel=<id>` shows that a channel
 takes its posts.

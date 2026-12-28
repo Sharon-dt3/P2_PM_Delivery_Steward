@@ -132,6 +132,14 @@ def test_what_is_skipped_is_listed_with_the_reason(world):
     assert "names no tracker item" in reasons[("tracker", "m2")] and ("tracker", "m3") in reasons
 
 
+def test_in_a_channel_shared_between_projects_a_blocker_naming_no_item_is_nobodys(world):
+    plan = plan_batches(load_record(world.file()), replace(world.view, takes_unnamed=False))
+
+    assert not [i for i in plan.risk_items if i["related_item_id"] is None]
+    assert not [i for i in plan.tracker_items if i["kind"] == "create"]
+    assert any("more than one project" in s["reason"] for s in plan.skipped)
+
+
 def test_every_item_in_both_batches_carries_the_channel_and_message_that_justify_it(world):
     plan = _plan(world)
 

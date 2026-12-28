@@ -88,6 +88,7 @@ class TrackerView:
     sprints: tuple[SprintFacts, ...] = ()
     keys: ItemKeys = SHAPE_ONLY  # how the tracker writes an item id, to find the ids a line names
     writable: bool = True  # False: the tracker is only read, so no change to it is proposed
+    takes_unnamed: bool = True  # False: the channel is shared between projects, so a blocker naming no item is nobody's in particular
 
     @classmethod
     def from_adapters(cls, tracker, risk_log) -> TrackerView:
@@ -216,7 +217,11 @@ def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
             })
 
         if not named:
-            if blocker:
+            if blocker and not view.takes_unnamed:
+                reason = "names no tracker item, and more than one project posts to this channel"
+                skip(TRACKER_SET, line, reason)
+                skip(RISK_SET, line, reason)
+            elif blocker:
                 add(plan.tracker_items, {
                     "kind": "create", "title": _title(line.text), "status": "blocked", "assignee_id": None,
                     "sprint_id": view.sprint_covering(record.date), "source_text": line.text, "reference": reference,
@@ -319,7 +324,9 @@ def _propose(set_name: str, proposal_type: str, items: list[dict], record: Chann
     write_audit(db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
                 details={"type": proposal_type, "channel_id": record.channel_id, "date": record.date, "items": len(fresh), "left_out_as_already_proposed": len(items) - len(fresh)})
     try:
-        from pm.approval.service import auto_apply_made  # here, not at the top: the service imports this module
+        from pm.approval.service import (
+            auto_apply_made,  # here, not at the top: the service imports this module
+        )
     except ImportError:  # this consumer must run without P1's code (a test pins it): there the proposal simply waits for a person
         pass
     else:

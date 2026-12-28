@@ -46,7 +46,7 @@ def test_an_instance_takes_the_sign_ins_from_the_main_file_and_everything_else_f
 
     assert (environ["JIRA_API_TOKEN"], environ["PM_APPROVER_IDS"]) == ("shared", "lead")
     assert (environ["PM_JIRA_PROJECTS"], environ["PM_CHANNEL_BRIEFS"]) == ("ABC", "team-abc")
-    assert environ["PM_DB_PATH"] == "data/pm.db" and environ["PM_BRIEF_CHAT"] == "0"
+    assert environ["PM_DB_PATH"] == "data/pm.db" and environ["PM_FOLLOW_SUMMARIZER"] == "1"
     assert environ["PM_AUTO_SAVE_REPORTS_FOR"] == CHANNEL
     assert os.getcwd() == str(folder.resolve())
     assert (folder / "data" / "pm.db").is_file() and (folder / "data" / "risk_log.csv").read_text().startswith("id,title")
@@ -193,3 +193,13 @@ def test_a_brief_leaves_the_chat_out_when_told_to(seeded_db_path, monkeypatch, s
 
     assert ("From the team chat" in result.message) is has_chat
     assert "From the sample tracker" in result.message
+
+
+def test_an_instance_asks_its_approvers_before_recording_a_risk_even_when_the_main_agent_does_not(folder):
+    main = folder.parents[1] / "main.env"
+    main.write_text(main.read_text() + "PM_AUTO_RECORD_RISKS=1\n")
+    environ = {"PM_AUTO_RECORD_RISKS": "1"}
+
+    enter(folder, environ, main_settings=main)
+
+    assert environ["PM_AUTO_RECORD_RISKS"] == "0"

@@ -69,14 +69,17 @@ def get_teams_reader(
     return ScopedTeamsReader(reader, channel_ids, db_path=str(db_path))
 
 
-def get_teams_publisher(log_path: str | Path | None = None) -> TeamsPublisher:
+def get_teams_publisher(log_path: str | Path | None = None, *, team_id: str = "") -> TeamsPublisher:
     """Chosen by TEAMS_PUBLISHER_MODE exactly as P1's own factory chooses it:
     "mock" (the default) is P1's LogPublisher, logging to this repo's own
     data/outbound_log.jsonl (or log_path, or TEAMS_PUBLISHER_LOG_PATH) so each
     repo keeps its own inspectable outbound log; "power_automate" is P1's
     PowerAutomateTeamsPublisher against POWER_AUTOMATE_FLOW_URL. Choosing the
     real one does not by itself allow a post: nothing is posted except through
-    an approved proposal (pm.approval.service)."""
+    an approved proposal (pm.approval.service).
+
+    team_id, or else PM_TEAMS_TEAM_ID, names the team of the channel posted to; it is set for a project whose channel is not in the posting flow's
+    own team."""
     mode = os.environ.get("TEAMS_PUBLISHER_MODE", "mock")
 
     if mode == "mock":
@@ -90,5 +93,6 @@ def get_teams_publisher(log_path: str | Path | None = None) -> TeamsPublisher:
         flow_url = os.environ.get("POWER_AUTOMATE_FLOW_URL")
         if not flow_url:
             raise RuntimeError("TEAMS_PUBLISHER_MODE=power_automate requires POWER_AUTOMATE_FLOW_URL")
-        return PowerAutomateTeamsPublisher(flow_url=flow_url)
+        team = team_id or os.environ.get("PM_TEAMS_TEAM_ID", "").strip()
+        return PowerAutomateTeamsPublisher(flow_url=flow_url, **({"team_id_for": lambda _channel: team} if team else {}))
     raise ValueError(f"Unknown TEAMS_PUBLISHER_MODE: {mode!r}")

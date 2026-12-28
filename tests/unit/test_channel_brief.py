@@ -454,6 +454,7 @@ def test_with_nothing_real_to_report_from_nothing_is_proposed_and_the_reason_is_
     result = run(MORNING, seeded_db_path, outcomes, p1)
 
     assert result.status == job.NO_DATA and "no outcome record" in result.detail and result.proposal_id is None
+    assert result.skip_reason.startswith("nothing to report: there is no work summary for ")
     assert ProposalStore(seeded_db_path).list_by_status(PENDING) == []
 
 
@@ -466,6 +467,7 @@ def test_a_record_p1_was_not_cleared_to_pass_on_proposes_nothing_and_leaves_the_
     result = run(MORNING, seeded_db_path, outcomes, p1)
 
     assert result.status == job.NO_DATA and ProposalStore(seeded_db_path).list_by_status(PENDING) == []
+    assert result.skip_reason == ""  # a refused record is something wrong, not a quiet day
     conn = sqlite3.connect(seeded_db_path)
     rows = conn.execute("SELECT details FROM audit WHERE action = 'record.refused'").fetchall()
     conn.close()

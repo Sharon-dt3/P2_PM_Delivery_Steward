@@ -146,7 +146,7 @@ def render_message(facts: ChannelBriefFacts, *, label: str = "") -> str:
 
 def render_with_tracker(
     kind: str, tracker_name: str, local_date: str, *, tracker_content: str | None, tracker_missing: str = "", facts: ChannelBriefFacts | None = None,
-    chat_missing: str = "", label: str = "", chat: bool = True,
+    chat_missing: str = "", label: str = "", chat: bool = True, commits: tuple = (),
 ) -> str:
     """A morning brief or end-of-day summary made with the tracker: the tracker's part first, then the chat's. A part that could not be made says so in one line instead of
     vanishing."""
@@ -155,6 +155,8 @@ def render_with_tracker(
         out += ["", "**From the team chat**", "", render_content(facts)]
     elif chat:
         out += ["", "**From the team chat**", "", f"Nothing to report: {chat_missing}."]
+    if facts is None and commits:  # with a chat part, the commits are already in it
+        out += _commit_section(commits)
     return (format_brief_message if kind == MORNING else format_summary_message)(label, local_date, "\n".join(out))
 
 
@@ -164,6 +166,9 @@ def evidence_lines(facts: ChannelBriefFacts) -> list[dict]:
     lines += [{"section": "promise", "reference_id": p.line.message_id, "text": p.line.text, "quote": p.line.quote} for p in facts.promises]
     lines += [{"section": f"work:{w.kind}", "reference_id": w.message_id, "text": f"{w.ref}: {w.title}", "quote": None} for w in facts.work]
     lines += [{"section": "unassigned:tracker", "reference_id": w.message_id, "text": f"{w.ref}: {w.title}", "quote": None} for w in facts.unassigned]
-    lines += [{"section": "commit:unreferenced" if c.item_ref is None else "commit:referenced", "reference_id": c.sha, "text": f"{c.sha}: {c.subject}", "quote": None}
-              for c in facts.commits]
-    return lines
+    return lines + commit_evidence(facts.commits)
+
+
+def commit_evidence(commits) -> list[dict]:
+    return [{"section": "commit:unreferenced" if c.item_ref is None else "commit:referenced", "reference_id": c.sha, "text": f"{c.sha}: {c.subject}", "quote": None}
+            for c in commits]

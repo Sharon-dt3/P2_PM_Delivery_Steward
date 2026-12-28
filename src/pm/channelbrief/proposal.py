@@ -18,7 +18,7 @@ from pm.approval.audit import AGENT, write_audit
 from pm.approval.proposals import BRIEF_PROPOSAL_TYPE, EOD_PROPOSAL_TYPE
 from pm.channelbrief.facts import MORNING, ChannelBriefFacts
 from pm.channelbrief.identity import identify
-from pm.channelbrief.render import evidence_lines, render_message
+from pm.channelbrief.render import commit_evidence, evidence_lines, render_message
 from pm.channelbrief.tracker_section import TrackerSection
 from pm.storage.db import DEFAULT_DB_PATH
 
@@ -76,7 +76,7 @@ def propose_channel_brief(
 
 def propose_with_tracker(
     kind: str, message: str, *, section: TrackerSection | None, facts: ChannelBriefFacts | None, channel_id: str, channel_name: str, local_date: str,
-    target_channel: str | None = None, db_path: str | Path = DEFAULT_DB_PATH,
+    target_channel: str | None = None, db_path: str | Path = DEFAULT_DB_PATH, commits: tuple = (),
 ) -> tuple[Proposal, bool]:
     """A morning brief or end-of-day summary made with the tracker: its tracker part, the chat part when there is one, as one message. Both are written by code from recorded
     facts, so nothing in it can have been dropped as ungrounded."""
@@ -85,7 +85,7 @@ def propose_with_tracker(
 
     def build():
         content = identify(link_items(message, get_tracker(db_path=db_path)), target)
-        lines = (section.lines if section else []) + (evidence_lines(facts) if facts else [])
+        lines = (section.lines if section else []) + (evidence_lines(facts) if facts else commit_evidence(commits))
         payload = _payload(channel_id, channel_name, target, local_date, content, source)
         audit: dict = {"source": source}
         if facts is not None:

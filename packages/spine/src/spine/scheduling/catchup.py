@@ -54,6 +54,7 @@ DEFAULT_GRACE = timedelta(hours=6)  # the same tolerance scheduler.add_scheduled
 DEFAULT_SETTLE = timedelta(minutes=10)  # a fire time this fresh is left to the scheduler's own run of it, which may be starting just now
 DEFAULT_ATTEMPTS = 3  # how many times a running scheduler makes up one fire time: a job that keeps reporting it has nothing to work from is not hammered
 DETAIL_LENGTH = 300  # a failure's reason is kept this short
+SKIPPED_PREFIX = "skipped: "  # a reason that begins so is a run with nothing to do and nothing broken; DEB shows it as skipped, not failed
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS scheduler_runs (job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, ran_at TEXT NOT NULL, PRIMARY KEY (job_id, scheduled_for))",
     "CREATE TABLE IF NOT EXISTS scheduler_run_starts (job_id TEXT NOT NULL, scheduled_for TEXT NOT NULL, started_at TEXT NOT NULL, PRIMARY KEY (job_id, scheduled_for))",
@@ -217,7 +218,10 @@ class CatchUp:
             return
         logger.warning("catch_up_not_recorded job=%s scheduled_for=%s reason=the job reported it had not done its work", job_id, scheduled_for)
         status = getattr(event.retval, "status", None)
+        quiet = getattr(event.retval, "skip_reason", "")  # a job that found nothing to do, with nothing broken, says why
         reason = "the job reported it had not done its work" + (f" (status {status})" if status else "") + "; it is tried again at the next start"
+        if quiet:
+            reason = f"{SKIPPED_PREFIX}{quiet}"
         self._noting(job_id, "failure", lambda: self._ledger.fail(job_id, scheduled_for, reason, self._clock()))
 
     @staticmethod

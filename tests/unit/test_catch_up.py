@@ -7,9 +7,11 @@ hours late can never post itself.
 from __future__ import annotations
 
 import importlib.util
+import sqlite3
 import time as _time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -206,6 +208,18 @@ def test_a_run_the_callers_check_says_did_not_do_its_work_is_not_recorded(tmp_pa
 
     catch_up._on_executed(executed("morning", at_colombo(18, 8), retval="ok"))
     assert ledger.done("morning", at_colombo(18, 8))
+
+
+def test_a_run_with_nothing_to_report_is_noted_as_skipped_with_its_reason_and_is_still_tried_again(tmp_path):
+    catch_up, ledger, _ = plan_for(tmp_path, ("morning", job, weekday_at(8)), succeeded=lambda job_id, result: False)
+    quiet = SimpleNamespace(status="no_data", skip_reason="nothing to report: nothing new in Jira")
+
+    catch_up._on_executed(executed("morning", at_colombo(18, 8), retval=quiet))
+
+    assert not ledger.done("morning", at_colombo(18, 8))
+    with sqlite3.connect(tmp_path / "ledger.db") as conn:
+        noted = [row[0] for row in conn.execute("SELECT detail FROM scheduler_run_errors")]
+    assert noted == ["skipped: nothing to report: nothing new in Jira"]
 
 
 def test_a_made_up_run_is_recorded_for_the_fire_time_it_made_up_not_for_the_moment_it_ran(tmp_path):

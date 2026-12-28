@@ -29,7 +29,7 @@ def _said(ok: bool, said: str) -> int:
 def main(
     argv: list[str] | None = None,
     *,
-    publisher_factory: Callable[[], Any] = get_teams_publisher,
+    publisher_factory: Callable[..., Any] = get_teams_publisher,
     now_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> int:
     try:
@@ -38,12 +38,15 @@ def main(
         return _said(False, f"The test message was not sent: {error}.")
     parser = argparse.ArgumentParser(description="Post one labelled test line to a Teams channel.", parents=[instance])
     parser.add_argument("--channel", required=True)
-    channel = parser.parse_args(argv).channel.strip()
+    parser.add_argument("--team", default="", help="the channel's team, when it is not the posting flow's own")
+    args = parser.parse_args(argv)
+    channel = args.channel.strip()
     if not channel or any(character.isspace() for character in channel):
         return _said(False, NO_CHANNEL)
     apply_mode("live")
     try:
-        publisher_factory().post_channel_message(channel, LABEL.format(stamp=now_fn().strftime("%Y-%m-%d %H:%M UTC")))
+        team = {"team_id": args.team.strip()} if args.team.strip() else {}
+        publisher_factory(**team).post_channel_message(channel, LABEL.format(stamp=now_fn().strftime("%Y-%m-%d %H:%M UTC")))
     except Exception as error:  # noqa: BLE001 - whatever went wrong is said in words; the publishers already hide addresses
         return _said(False, f"The test message was not sent. {error}"[:400])
     return _said(True, ACCEPTED)

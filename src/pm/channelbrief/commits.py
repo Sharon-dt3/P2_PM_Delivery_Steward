@@ -30,6 +30,7 @@ from pm.state.moments import parse_moment
 logger = logging.getLogger(__name__)
 
 ENV_REPOS = "PM_CHANNEL_REPOS"
+ENV_PROJECT_REPOS = "PM_PROJECT_REPOS"  # a project's own agent: its repositories, whatever channel it posts to
 ENV_AUTHORS = "PM_COMMIT_AUTHORS"
 
 
@@ -46,13 +47,13 @@ class CommitLine:
 
 
 def repos_for(channel_name: str, channel_id: str) -> list[Path]:
-    """The repositories configured for this channel (by display name, ignoring case, or by id); empty when none."""
+    """The repositories configured for this channel (by display name, ignoring case, or by id), else the project's own; empty when neither."""
     raw = (os.environ.get(ENV_REPOS) or "").strip()
     for entry in filter(None, (part.strip() for part in raw.split(";"))):
         name, _, paths = entry.partition("=")
         if name.strip().lower() in (channel_name.lower(), channel_id.lower()):
             return [Path(p.strip()) for p in paths.split(",") if p.strip()]
-    return []
+    return [Path(p.strip()) for p in (os.environ.get(ENV_PROJECT_REPOS) or "").split(",") if p.strip()]
 
 
 def commit_lines(repos: list[Path], *, day: date, timezone: str, db_path) -> tuple[tuple[CommitLine, ...], str]:

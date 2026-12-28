@@ -10,6 +10,7 @@ Usage:
 
 --peer names another P2's card service on this Mac that this one also answers for (pm.api.peer_cards), so one flow and one address serve both.
 It adds to PM_PEER_CARD_SERVICES; the peer must run with the same PM_COPILOT_API_KEY.
+It also answers for every project's own P2 under instances/ (pm.api.instance_cards); PM_INSTANCE_CARDS names another folder, or none when empty.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["PM_DB_PATH"] = str(Path(args.db).resolve())
     if args.peer:
         os.environ["PM_PEER_CARD_SERVICES"] = ",".join(filter(None, [os.environ.get("PM_PEER_CARD_SERVICES", ""), *args.peer]))
+    os.environ.setdefault("PM_INSTANCE_CARDS", str(_REPO_ROOT / "instances"))  # this service answers for every project's own P2 too
     if not os.environ.get("PM_COPILOT_API_KEY"):
         print("PM_COPILOT_API_KEY is not set in .env: the API would refuse every action. Set it first.")
         return 2
