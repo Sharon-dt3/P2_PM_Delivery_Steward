@@ -39,7 +39,7 @@ from pm.scheduling.config import (
     ProjectScheduleConfig,
     default_project_schedule_config,
 )
-from pm.scheduling.own_channels import own_calendar, own_channels
+from pm.scheduling.own_channels import own_calendar, own_channels, own_morning_at
 from pm.storage.db import DEFAULT_DB_PATH
 
 MORNING_AT = time(8, 0)
@@ -166,7 +166,7 @@ def channel_schedule_config(channel_id: str, config_dir: str | Path = P1_CHANNEL
     if channel_id in own_channels():
         timezone, working_days, evening_at = own_calendar()
         return ProjectScheduleConfig(
-            channel_id=channel_id, timezone=timezone, working_days=working_days, morning_brief_time=MORNING_AT, end_of_day_time=evening_at,
+            channel_id=channel_id, timezone=timezone, working_days=working_days, morning_brief_time=own_morning_at(), end_of_day_time=evening_at,
         )
     digest = ChannelConfigStore(config_dir).get_channel_config(channel_id).daily_digest_time
     evening = (datetime.combine(date(2000, 1, 1), digest) + timedelta(minutes=EVENING_AFTER_DIGEST_MINUTES)).time().replace(second=0, microsecond=0)

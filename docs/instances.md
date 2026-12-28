@@ -15,10 +15,14 @@ The folder's `.env` holds only what differs from the main one:
 | `PM_APPROVER_IDS` | who may decide something it holds back |
 | `PM_CHANNEL_BRIEFS`, `PM_TEAMS_CHANNEL_IDS` | the channel picked for it (`name`, and `name=id`) |
 | `PM_CHANNEL_TIMEZONE` | the clock that channel's reports run on |
+| `PM_CHANNEL_WORKING_DAYS` | the days its reports run (default Monday to Friday) |
+| `PM_CHANNEL_MORNING_AT`, `PM_CHANNEL_EVENING_AT` | when the morning brief (default 08:00) and the evening brief (default 17:45) go |
+| `PM_WEEKLY_REPORT_AT`, `PM_WEEKLY_REPORT_TZ` | when the weekly report goes (default `Fri 18:00`, Asia/Colombo) |
 | `PM_AGENT_NAME`, `PM_PROJECT_NAME` | said above and below every report |
 
-Everything else is fixed in `src/pm/instance.py`: it works from its own folder (database, risk log, reports, logs), posts the tracker's morning brief
-(08:00), end-of-day changes (17:45), risk gaps and the weekly report (Friday 18:00), Monday to Friday. A project with no sprint
+Everything else is fixed in `src/pm/instance.py`: it works from its own folder (database, risk log, reports, logs), posts the tracker's morning brief,
+end-of-day changes, risk gaps (10 minutes after the morning brief) and the weekly report. DEB's **Schedule** button on the Channels page sets
+the times and days above, in this file and in the agent's manifest; restart the agent for them to take effect. A project with no sprint
 running is briefed on what is blocked, under way or just done. When nothing is in hand there is no brief.
 It takes nothing about channels or projects from the main file.
 

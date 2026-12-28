@@ -13,6 +13,7 @@ from pm.channelbrief.identity import identify
 from pm.channelbrief.tracker_section import NoTrackerBrief, in_hand
 from pm.instance import InstanceRefused, enter, entered
 from pm.jobs.channel_brief_job import run_channel_brief_job
+from pm.scheduling import risk_gaps
 from pm.scheduling.channel_briefs import (
     UnknownChannel,
     channel_entries,
@@ -110,6 +111,18 @@ def test_an_instance_posts_to_the_channel_it_names_on_its_own_calendar(folder, t
     assert (config.morning_brief_time, config.end_of_day_time) == (time(8, 0), time(17, 45))
     with pytest.raises(UnknownChannel):
         resolve_channel("another", config_dir=tmp_path / "no_p1_channels")
+
+
+def test_an_instance_runs_at_the_times_its_settings_name(folder, tmp_path):
+    with (folder / ".env").open("a", encoding="utf-8") as settings:
+        settings.write("PM_CHANNEL_MORNING_AT=09:30\nPM_CHANNEL_EVENING_AT=16:00\nPM_CHANNEL_WORKING_DAYS=Mon,Wed\n")
+    enter(folder)
+
+    [(config, _name)] = channel_entries(["team-abc"], config_dir=tmp_path / "no_p1_channels")
+
+    assert (config.morning_brief_time, config.end_of_day_time) == (time(9, 30), time(16, 0))
+    assert config.working_days == ["Mon", "Wed"]
+    assert risk_gaps.run_time(config) == time(9, 40)  # the gap check follows the morning brief
 
 
 def test_the_main_agent_names_no_channel_and_labels_nothing(monkeypatch):
