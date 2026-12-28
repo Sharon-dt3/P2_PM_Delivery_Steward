@@ -89,6 +89,7 @@ class ChannelBriefResult:
     delivery_status: str = NOT_ATTEMPTED
     delivery_detail: str = ""
     proposal_id: str | None = None
+    not_done_reason: str = ""  # for a run broken off before its brief was made: not skipped, so it is still owed
     skip_reason: str = ""  # for NO_DATA with nothing broken, why there was nothing to say; the run is then recorded as skipped, not failed
     batches: str = ""  # what proposing the tracker and risk batches from the same record did: off | error | refused | a sentence
     record_code: str = ""  # for NO_DATA, why the record could not be used (no_record, record_not_written_yet, ...); "" otherwise

@@ -19,12 +19,11 @@ from apscheduler.schedulers.base import BaseScheduler
 from apscheduler.triggers.cron import CronTrigger
 from spine.scheduling.catchup import RunLedger, latest_fire
 
-from pm.approval.proposals import AUTO_SEND_FAILED, FAILED
+from pm.approval.proposals import FAILED_DELIVERY
 from pm.scheduling.catch_up import succeeded
 
 logger = logging.getLogger(__name__)
 
-_FAILED_STATUSES = frozenset({FAILED, AUTO_SEND_FAILED})
 
 
 @dataclass(frozen=True)
@@ -106,6 +105,6 @@ def _judge(job_id: str, result: object) -> JobOutcome:
     status = getattr(result, "status", "")
     delivery = getattr(result, "delivery_status", "")
     detail = " / ".join(part for part in (status, delivery) if part)
-    if status in _FAILED_STATUSES or delivery in _FAILED_STATUSES:
+    if status in FAILED_DELIVERY or delivery in FAILED_DELIVERY:
         return JobOutcome(job_id, False, getattr(result, "detail", "") or detail)
     return JobOutcome(job_id, True, detail)
