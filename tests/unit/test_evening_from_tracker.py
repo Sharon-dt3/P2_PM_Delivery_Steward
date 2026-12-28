@@ -81,6 +81,18 @@ def test_with_no_change_and_no_record_nothing_is_posted(seeded_db_path, outcomes
     result = run(seeded_db_path, outcomes, p1, moment=QUIET)
 
     assert result.status == job.NO_DATA and "nothing changed in the tracker" in result.detail and result.proposal_id is None
+    assert result.skip_reason == "nothing to report: there is no work summary for 2026-09-17; nothing new in the sample tracker"
+
+
+def test_an_empty_evening_with_a_tracker_that_cannot_be_read_is_a_failure_not_a_skip(seeded_db_path, outcomes, p1, monkeypatch):
+    def down(*_args, **_kwargs):
+        raise ConnectionError("no network")
+
+    monkeypatch.setattr(section_module, "build_snapshot", down)
+
+    result = run(seeded_db_path, outcomes, p1, moment=QUIET)
+
+    assert result.status == job.NO_DATA and result.skip_reason == ""
 
 
 def test_a_tracker_that_cannot_be_read_does_not_cost_the_chat_part(seeded_db_path, outcomes, p1, monkeypatch):

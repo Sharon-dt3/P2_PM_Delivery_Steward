@@ -77,6 +77,7 @@ class ChannelBriefResult:
     delivery_status: str = NOT_ATTEMPTED
     delivery_detail: str = ""
     proposal_id: str | None = None
+    skip_reason: str = ""  # for NO_DATA with nothing broken, why there was nothing to say; the run is then recorded as skipped, not failed
     batches: str = ""  # what proposing the tracker and risk batches from the same record did: off | error | refused | a sentence
 
 
@@ -107,7 +108,7 @@ def run_channel_brief_job(
         return ChannelBriefResult(**base, status=SKIPPED_NON_WORKING_DAY, detail=f"{local_day} is not a working day for {channel_name}")
     if not dry_run:
         follow_the_log(db_path)  # both parts of the message read the database's copy of the risk log
-    facts, record_problem = None, ""
+    facts, record_problem, record_code = None, "", ""
     try:
         facts = compute_channel_brief_facts(
             config.channel_id, channel_name, kind, local_day, db_path=db_path, outcomes_dir=outcomes_dir, directory=directory,
@@ -116,15 +117,16 @@ def run_channel_brief_job(
     except NoUsableRecord as exc:
         if exc.code not in ("no_record", "record_not_written_yet"):  # a refused record is P1 withholding consent: leave the same row P2's other readers leave
             _log_refused(db_path, config.channel_id, local_day, exc)
-        record_problem = exc.reason
+        record_problem, record_code = exc.reason, exc.code
 
     if tracker:
         return _brief_with_tracker(
             config, base, facts, record_problem, moment=resolved_moment, local_date=local_day.isoformat(),
-            db_path=db_path, publisher=publisher, policy=policy, dry_run=dry_run, batches=batches,
+            db_path=db_path, publisher=publisher, policy=policy, dry_run=dry_run, batches=batches, record_code=record_code,
         )
     if facts is None:
-        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {record_problem}")
+        quiet = _quiet_because(local_day.isoformat(), record_code, "")
+        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {record_problem}", skip_reason=quiet)
 
     label = os.environ.get(ENV_LABEL, "")
     message = render_message(facts, label=label)
@@ -165,10 +167,11 @@ def run_channel_batches_job(
 
 def _brief_with_tracker(
     config, base, facts: ChannelBriefFacts | None, record_problem: str, *, moment: datetime, local_date: str,
-    db_path, publisher, policy, dry_run: bool, batches: bool,
+    db_path, publisher, policy, dry_run: bool, batches: bool, record_code: str = "",
 ) -> ChannelBriefResult:
     section: TrackerSection | None = None
     tracker_problem = ""
+    tracker_broke = False
     kind = base["kind"]
     try:
         if kind == MORNING:
@@ -177,14 +180,17 @@ def _brief_with_tracker(
             section = tracker_changes_section(moment, config.timezone, since=config.morning_brief_time, db_path=db_path)
     except NoTrackerBrief as exc:
         tracker_problem = str(exc)
+        tracker_broke = exc.__cause__ is not None  # a cause means it could not be read; none means there was nothing to report
         logger.warning("channel_brief_no_tracker_part reason=%s cause=%s", exc, repr(exc.__cause__))
     except Exception as exc:  # noqa: BLE001 - the chat part must still go out when the tracker part fails in a way nobody foresaw
         tracker_problem = f"{tracker_name()} could not be summarised"
+        tracker_broke = True
         logger.warning("channel_brief_tracker_part_failed error=%s: %s", type(exc).__name__, exc)
 
     if facts is None and (section is None or not section.has_news):
         why = "; ".join(filter(None, (tracker_problem or "nothing changed in the tracker", record_problem)))
-        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {why}")
+        quiet = "" if tracker_broke else _quiet_because(local_date, record_code, tracker_problem or f"nothing new in {tracker_name()}")
+        return ChannelBriefResult(**base, status=NO_DATA, detail=f"nothing proposed: {why}", skip_reason=quiet)
 
     label = os.environ.get(ENV_LABEL, "") or config.message_label
     message = render_with_tracker(
@@ -206,6 +212,15 @@ def _brief_with_tracker(
         delivery_detail=detail, proposal_id=proposal_id,
         batches=(_propose_batches(Path(facts.sources["record"]), db_path) if batches else "off") if facts else "",
     )
+
+
+def _quiet_because(local_date: str, record_code: str, tracker_note: str) -> str:
+    """Why an empty brief is only quiet: what is missing is news, not a source that could not be read. "" when something is wrong, such as a record
+    P1 refused, which leaves the run a failure."""
+    if record_code not in ("", "no_record", "record_not_written_yet"):
+        return ""
+    no_summary = f"there is no work summary for {local_date}" if record_code else ""
+    return "nothing to report: " + "; ".join(filter(None, (no_summary, tracker_note)))
 
 
 def _propose_batches(record_path: Path, db_path) -> str:
