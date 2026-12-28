@@ -112,14 +112,15 @@ def change_sections(facts: EndOfDayFacts) -> list[tuple[str, str, list[Ticket]]]
     return [(key, heading, [Ticket(i.item_id, i.title, _what_happened(i)) for i in facts.sections[key]]) for key, heading in headings]
 
 
-def render_tracker_changes(facts: EndOfDayFacts, sprint: SprintScopeFacts | None, tracker_name: str, *, since: str) -> str:
+def render_tracker_changes(facts: EndOfDayFacts, sprint: SprintScopeFacts | None, tracker_name: str, *, since: str, scope: str | None = None) -> str:
+    """`scope` says what the changes cover when it is more than the one sprint."""
     unchanged = facts.unchanged_open_count
-    out = [_sprint_line(sprint), f"What changed since {since}. {_source_line(tracker_name)}", *_blocks(change_sections(facts))]
+    out = [scope or _sprint_line(sprint), f"What changed since {since}. {_source_line(tracker_name)}", *_blocks(change_sections(facts))]
     out += ["", f"{unchanged} other open {'item' if unchanged == 1 else 'items'} in this work did not change."]
     return "\n".join(out)
 
 
-def _evidence(found: list[tuple[str, str, list[Ticket]]]) -> list[dict]:
+def entry_lines(found: list[tuple[str, str, list[Ticket]]]) -> list[dict]:
     """What each line of the message rests on, kept with the proposal."""
     return [
         {"section": f"tracker:{key}", "reference_id": ticket.ref, "text": " ".join(ticket.title.split()), "quote": None}
@@ -129,8 +130,8 @@ def _evidence(found: list[tuple[str, str, list[Ticket]]]) -> list[dict]:
 
 
 def evidence_lines(facts: MorningBriefFacts, *, delivered_by_nobody: tuple[tuple[str, str], ...] = ()) -> list[dict]:
-    return _evidence(sections(facts, delivered_by_nobody=delivered_by_nobody))
+    return entry_lines(sections(facts, delivered_by_nobody=delivered_by_nobody))
 
 
 def change_evidence_lines(facts: EndOfDayFacts) -> list[dict]:
-    return _evidence(change_sections(facts))
+    return entry_lines(change_sections(facts))

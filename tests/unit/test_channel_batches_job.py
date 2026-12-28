@@ -102,3 +102,20 @@ def test_the_scheduler_gets_one_batches_job_a_day_for_each_channel(seeded_db_pat
     add_batch_jobs(scheduler, [(config, "Project Gamma")], db_path=seeded_db_path)
 
     assert [j.id for j in scheduler.get_jobs()] == [f"pm:batches:{CHANNEL}"]
+
+
+def test_the_batches_job_proposes_a_read_only_trackers_changes_too(monkeypatch, tmp_path):
+    """It did before the two copies were one, and the operator asked for it by name (PM_TRACKER_ONLY_BATCHES=1)."""
+    from pm.jobs import channel_brief_job as job
+
+    seen = []
+    view = job.TrackerView(items=(), risks=(), writable=False)
+    monkeypatch.delenv("PM_CHANNEL_BATCHES", raising=False)
+    monkeypatch.setattr(job.TrackerView, "from_adapters", classmethod(lambda cls, tracker, risks: view))
+    monkeypatch.setattr(job, "get_tracker", lambda **kwargs: None)
+    monkeypatch.setattr(job, "consume", lambda path, given, **kwargs: seen.append(given.writable) or type("Done", (), {"refused": "x"})())
+
+    job._propose_batches(tmp_path / "record.json", tmp_path / "pm.db", "c", read_only_too=True)
+    job._propose_batches(tmp_path / "record.json", tmp_path / "pm.db", "c")
+
+    assert seen == [True, False]

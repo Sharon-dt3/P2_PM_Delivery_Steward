@@ -15,6 +15,7 @@ the caller's to check against the tracker; this adapter reports what the message
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -32,6 +33,8 @@ from pm.state.moments import parse_moment
 _FIELD, _RECORD = "\x1f", "\x1e"
 _LOG_FORMAT = f"%H{_FIELD}%an{_FIELD}%cI{_FIELD}%B{_RECORD}"
 _TIMEOUT_SECONDS = 20
+_GITHUB = re.compile(r"^(?:https://(?:[^@/]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+?)(?:\.git)?/?$")
+_PREFERRED = ("dt3org", "origin")  # the organisation's copy first, then this person's own
 
 
 class NotAGitRepository(Exception):
@@ -44,9 +47,11 @@ def item_ref_of(message: str, keys: ItemKeys = SHAPE_ONLY) -> str | None:
 
 
 class CodeHostGit(CodeHost):
-    def __init__(self, repos: list[str | Path], item_keys: ItemKeys = SHAPE_ONLY) -> None:
+    def __init__(self, repos: list[str | Path], item_keys: ItemKeys = SHAPE_ONLY, *, all_branches: bool = False) -> None:
         self._repos = [Path(r).expanduser() for r in repos]
         self._keys = item_keys
+        # every local and remote-tracking branch (not the stash), rather than only the one checked out
+        self._which = ["--branches", "--remotes"] if all_branches else []
 
     def _git(self, repo: Path, *args: str) -> str:
         env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
@@ -59,7 +64,7 @@ class CodeHostGit(CodeHost):
         return done.stdout
 
     def _commits_in(self, repo: Path) -> list[Commit]:
-        raw = self._git(repo, "log", "--reverse", f"--format={_LOG_FORMAT}")
+        raw = self._git(repo, "log", "--reverse", f"--format={_LOG_FORMAT}", *self._which)
         commits = []
         for record in raw.split(_RECORD):
             record = record.strip("\n")
@@ -69,6 +74,23 @@ class CodeHostGit(CodeHost):
             message = message.strip()
             commits.append(Commit(sha=sha, author_id=author, message=message, item_ref=item_ref_of(message, self._keys), committed_at=committed_at))
         return commits
+
+    def web_address(self, repo: str | Path) -> dict[str, str]:
+        """Each GitHub remote of the repository and its web page, preferred first. A password in an address is never kept."""
+        found = {}
+        for name in self._git(Path(repo).expanduser(), "remote").split():
+            url = self._git(Path(repo).expanduser(), "remote", "get-url", name).strip()
+            match = _GITHUB.match(url)
+            if match:
+                found[name] = f"https://github.com/{match['owner']}/{match['repo']}"
+        return dict(sorted(found.items(), key=lambda item: (_PREFERRED.index(item[0]) if item[0] in _PREFERRED else len(_PREFERRED), item[0])))
+
+    def commit_url(self, repo: str | Path, sha: str, remotes: dict[str, str]) -> str | None:
+        """The commit's page on the first remote that is known to hold it, or None: an unpushed commit has no page to link to."""
+        for name, page in remotes.items():
+            if self._git(Path(repo).expanduser(), "for-each-ref", "--count=1", f"--contains={sha}", f"refs/remotes/{name}").strip():
+                return f"{page}/commit/{sha}"
+        return None
 
     def list_commits(self, since: str | None = None) -> list[Commit]:
         commits = [c for repo in self._repos for c in self._commits_in(repo)]

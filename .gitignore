@@ -12,6 +12,8 @@ data/*.jsonl
 data/risk_log_azure_devops.csv
 data/risk_log_jira.csv
 data/backups/
+# Commit-only copies of GitHub repositories, fetched for the channel briefs
+data/commit_history/
 /outcomes/
 .env
 
@@ -20,3 +22,7 @@ data/risk_log_baseline.json
 
 # The scheduler heartbeat DEB reads: exists only while the scheduler runs
 data/heartbeat/
+
+# Instances DEB makes: each has its own settings (which name the main ones) and data
+/instances/
+/data/ado_projects.json

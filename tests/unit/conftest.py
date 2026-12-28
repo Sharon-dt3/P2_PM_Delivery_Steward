@@ -10,7 +10,7 @@ _FROZEN_RISK_LOG = _Path(__file__).resolve().parents[2] / "src" / "pm" / "seed" 
 os.environ["PM_RISK_LOG_CSV"] = str(_FROZEN_RISK_LOG)
 # The approvals the operator removed (pm.approval.gates) are on in the live .env, and a module-scoped fixture runs before any per-test pin: one that
 # made a risk proposal then recorded it straight into the frozen log above (20 Dec 2026). So they are pinned off here too, before anything loads the .env.
-for _gate in ("PM_AUTO_SAVE_REPORTS_FOR", "PM_AUTO_RECORD_RISKS", "PM_AUTO_TRACKER_COMMENTS_PER_DAY", "PM_PROPOSE_TRACKER_WHEN_READ_ONLY", "PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN", "PM_TRACKER_ONLY_BATCHES"):
+for _gate in ("PM_AUTO_SAVE_REPORTS_FOR", "PM_AUTO_RECORD_RISKS", "PM_AUTO_TRACKER_COMMENTS_PER_DAY", "PM_PROPOSE_TRACKER_WHEN_READ_ONLY", "PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN"):
     os.environ[_gate] = ""
 
 import sqlite3
@@ -89,6 +89,7 @@ def _tests_never_touch_the_real_supabase_mirror(monkeypatch, tmp_path):
     monkeypatch.setenv("PM_CHANNEL_BRIEFS", "")
     monkeypatch.setenv("PM_AUTO_APPROVE", "0")
     monkeypatch.setenv("PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN", "")  # the live .env may drop the first-approval rule: a test gets the usual one
+    monkeypatch.setenv("PM_PROPOSE_TRACKER_WHEN_READ_ONLY", "")  # the live .env proposes them for a read-only tracker: a test gets the usual rule
     for gate in ("PM_AUTO_SAVE_REPORTS_FOR", "PM_AUTO_RECORD_RISKS", "PM_AUTO_TRACKER_COMMENTS_PER_DAY"):
         monkeypatch.setenv(gate, "")  # the removed approvals (pm.approval.gates) are off unless a test switches one on
     monkeypatch.setenv("PM_CARD_MAX_AGE_DAYS", "")  # the live .env sets its own age limit for cards: a test gets the usual one unless it sets its own

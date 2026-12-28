@@ -24,6 +24,9 @@ Nothing here writes to the tracker or the risk log. The two proposals are decide
 batch writes its entries to the risk log (pm.approval.risk_apply); approving the tracker batch writes its items and
 comments to the tracker (pm.approval.tracker_apply).
 
+A tracker that is only read (Jira here) gets no tracker batch unless PM_PROPOSE_TRACKER_WHEN_READ_ONLY=1 (set here since 20 Dec 2026): approving
+one can then only fail, with the reason, and nothing is written. Without it, its lines are skipped with that reason; the risk batch is made as usual.
+
 A record that was not cleared (the scope/consent flag not true), or is not the published schema, is refused by pm.channel.record
 before anything is planned: zero proposals, and one row in the audit log saying why.
 
@@ -33,6 +36,7 @@ This module imports nothing of P1's; neither does pm.channel.record.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -83,6 +87,8 @@ class TrackerView:
     risks: tuple[RiskFacts, ...] = ()
     sprints: tuple[SprintFacts, ...] = ()
     keys: ItemKeys = SHAPE_ONLY  # how the tracker writes an item id, to find the ids a line names
+    writable: bool = True  # False: the tracker is only read, so no change to it is proposed
+    takes_unnamed: bool = True  # False: the channel is shared between projects, so a blocker naming no item is nobody's in particular
 
     @classmethod
     def from_adapters(cls, tracker, risk_log) -> TrackerView:
@@ -91,6 +97,7 @@ class TrackerView:
             risks=tuple(RiskFacts(r.id, r.related_item_id, r.status) for r in risk_log.list_risks()),
             sprints=tuple(SprintFacts(s.id, s.start_date, s.end_date) for s in tracker.list_sprints()),
             keys=item_keys_of(tracker),
+            writable=tracker.writable,
         )
 
     def sprint_covering(self, day: str) -> str | None:
@@ -210,7 +217,11 @@ def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
             })
 
         if not named:
-            if blocker:
+            if blocker and not view.takes_unnamed:
+                reason = "names no tracker item, and more than one project posts to this channel"
+                skip(TRACKER_SET, line, reason)
+                skip(RISK_SET, line, reason)
+            elif blocker:
                 add(plan.tracker_items, {
                     "kind": "create", "title": _title(line.text), "status": "blocked", "assignee_id": None,
                     "sprint_id": view.sprint_covering(record.date), "source_text": line.text, "reference": reference,
@@ -223,7 +234,20 @@ def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
                 })
             else:
                 skip(TRACKER_SET, line, "names no tracker item")
+    if not view.writable and not _proposes_when_read_only():
+        plan.skipped += [{"set": TRACKER_SET, "message_id": i["reference"]["message_id"], "section": i["reference"]["section"],
+                          "reason": "the tracker is read-only here, so no change to it is proposed"} for i in plan.tracker_items]
+        plan.tracker_items = []
     return plan
+
+
+PROPOSE_WHEN_READ_ONLY = "PM_PROPOSE_TRACKER_WHEN_READ_ONLY"
+
+
+def _proposes_when_read_only() -> bool:
+    """The operator wants tracker batches proposed even while the tracker is only read (20 Dec 2026): a person reviews them, and approving one is refused
+    with the reason, as it was before 83b37bf. Off unless this is exactly "1"."""
+    return os.environ.get(PROPOSE_WHEN_READ_ONLY, "") == "1"
 
 
 # --- proposing -----------------------------------------------------------------------------------------------------------------------
@@ -300,7 +324,9 @@ def _propose(set_name: str, proposal_type: str, items: list[dict], record: Chann
     write_audit(db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
                 details={"type": proposal_type, "channel_id": record.channel_id, "date": record.date, "items": len(fresh), "left_out_as_already_proposed": len(items) - len(fresh)})
     try:
-        from pm.approval.service import auto_apply_made  # here, not at the top: the service imports this module
+        from pm.approval.service import (
+            auto_apply_made,  # here, not at the top: the service imports this module
+        )
     except ImportError:  # this consumer must run without P1's code (a test pins it): there the proposal simply waits for a person
         pass
     else:

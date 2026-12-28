@@ -211,7 +211,8 @@ Names only; values live in `.env` (see `.env.example`). Jobs that message people
 | `PM_JIRA_TIMEZONE`, `PM_JIRA_STATUS_MAP` | Timezone for dates; path of the status table |
 | `PM_ITEM_KEY_PATTERN` | Replaces the general id shape when the tracker's projects are not known |
 | `PM_CHANNEL_BRIEFS` | Channels that get the morning and evening posts |
-| `PM_CHANNEL_REPOS` | Local git repositories per channel, for commits |
+| `PM_CHANNEL_REPOS` | Git repositories per channel for commits: folders, or `github:Owner/name` |
+| `PM_COMMIT_AUTHORS` | Whose commits are listed, and under which member's name |
 | `PM_TRACKER_DELTA`, `PM_RISK_GAPS`, `PM_WEEKLY_REPORT`, `PM_WEEKLY_REPORT_AT` | Switch on the tracker-changes, gap-detection and weekly jobs, and the weekly time |
 | `PM_RISK_AGENT`, `PM_RISK_AGENT_CALLS_A_DAY` | Observe-only risk follow-up agent: a model judges each open risk-log entry daily and writes it down; posts nothing (`docs/risk_agent.md`) |
 | `PM_RISK_PROMOTION_THRESHOLD_DAYS` | Overrides `config/risk_promotion.yaml` |
@@ -243,7 +244,7 @@ Tests and the eval pin the mock tracker, the mock publisher and a frozen risk lo
 
 ### Headline numbers: all nine golden cases
 
-The default run drives the brief through a scripted gateway, so these numbers measure P2's grounding, approval and delta machinery, not a language model: the record's model id says so (`scripted-gateway`) rather than naming a model that was never called. Recorded in `eval/results.jsonl`: run 2026-12-21 11:25:57 UTC, code revision `abea639`, model id `scripted-gateway`.
+The default run drives the brief through a scripted gateway, so these numbers measure P2's grounding, approval and delta machinery, not a language model: the record's model id says so (`scripted-gateway`) rather than naming a model that was never called. Recorded in `eval/results.jsonl`: run 2026-12-21 11:25:35 UTC, code revision `d74e841`, model id `scripted-gateway`.
 
 | Case | What it measures | Headline | Target | Metrics passing |
 |---|---|---|---|---|

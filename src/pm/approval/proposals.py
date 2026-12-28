@@ -19,6 +19,7 @@ from spine.approval.proposals import Proposal, ProposalStore
 from pm.adapters.item_links import link_items
 from pm.adapters.tracker_factory import get_tracker
 from pm.approval.audit import AGENT, write_audit
+from pm.channelbrief.identity import identify
 from pm.reporting.end_of_day_facts import SECTION_ORDER as EOD_SECTION_ORDER
 from pm.reporting.end_of_day_summary import EndOfDaySummary
 from pm.reporting.morning_brief import SECTION_ORDER, MorningBrief
@@ -198,7 +199,7 @@ def propose_weekly_report_post(
     """Returns (proposal, created): the weekly report as a message for one channel, one per target channel per week ending. `dropped` is what grounding refused in the
     report's narrative; the gate holds a message with anything dropped for a person, as it does a brief."""
     target = config.publish_channel_id or config.channel_id
-    content = link_items(format_weekly_message(config.message_label, week_ending, report_text), get_tracker(db_path=db_path))
+    content = identify(link_items(format_weekly_message(config.message_label, week_ending, report_text), get_tracker(db_path=db_path)), target)
     key = f"{WEEKLY_PUBLISH_PROPOSAL_TYPE}:{target}:{week_ending}"
     store = ProposalStore(db_path)
     existing = store.get_by_idempotency_key(key)

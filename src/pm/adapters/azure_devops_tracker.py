@@ -136,6 +136,8 @@ def _reads_azure_devops(method):
 
 
 class AzureDevOpsTracker(Tracker):
+    writable = False
+
     def __init__(
         self,
         settings: AzureDevOpsTrackerSettings,

@@ -27,6 +27,29 @@ covers a process that was running but delayed). So a scheduler stopped on Friday
 
 Idempotency is the second safety: every job keys its proposal by channel and local date (or week ending), so a made-up run that finds the day already proposed makes no second one.
 
+## An evening brief waits for P1's record while the scheduler runs
+
+P1 writes the day's outcome record after its digest. The evening brief is due fifteen minutes after the digest, but if P1 is slow the record is not there yet and the brief
+ends as `no_data` (`record_not_written_yet`). Before this, nothing tried again until the next start. Now an evening brief that the clock fires asks again every minute
+for up to `PM_EVENING_WAIT_MINUTES` (default 60; `0` turns it off), and makes the brief as soon as the record is there. It is the same job, so the run is recorded once, at the
+moment it was scheduled for.
+
+It waits only in that case: not for a record that is missing for another reason (none at all, or one P1 did not clear to pass on), and never when the run is made for a given
+moment (a catch-up at start, a full cycle, a hand run), because the record of a day that is over will not change by waiting. When the scheduler is stopped the wait ends at once
+and the next start makes the brief up as before. Morning briefs do not wait (they read yesterday's record). A brief with the tracker's part (`--tracker-evening`) does not wait
+either. A brief with the tracker's part (`--tracker-evening`) waits in the same way, so that it is not sent without the chat while the chat is still coming.
+
+## The evening brief goes as soon as the record is saved
+
+The brief's own time is the backstop. From the digest time the running scheduler looks each minute and makes the brief as soon as the day's record is there, so it usually
+arrives a few minutes early. The scheduled run then finds that proposal and is noted as done. `PM_EVENING_EARLY=0` turns this off.
+
+## A day with nothing to report
+
+With nothing new in the tracker and no work summary, a short note saying so is posted, so that a day is not silently missed. Nothing is posted when the tracker could not be
+read (the run fails) or when the note would have to wait for a person, such as a late run made up after a restart (the run is noted as skipped). `PM_QUIET_BRIEF=0` turns the
+note off.
+
 ## While the scheduler is running: a machine that slept
 
 Catch-up at start covers a scheduler that was stopped. A Mac that sleeps through a fire time and wakes with the process still alive has no start to make anything up at, and
@@ -46,6 +69,9 @@ when they were restarted.
 - `--no-catch-up` on the scheduler, or `PM_CATCH_UP_HOURS=0`: off, and nothing is written to the database.
 - `PM_CATCH_UP_HOURS=N`: how far back a missed run is made up.
 - `PM_CATCH_UP_TICK_MINUTES=N`: how often a running scheduler looks again for a missed run (default 10; `0` off, catch-up at start stays).
+- `PM_EVENING_WAIT_MINUTES=N`: how long a scheduled evening brief waits for P1's record (default 60; `0` off).
+- `PM_EVENING_EARLY=0`: make the evening brief only at its own time.
+- `PM_QUIET_BRIEF=0`: post nothing on a day with nothing to report.
 - `--print-schedule` starts nothing and writes nothing.
 
 ## Not covered

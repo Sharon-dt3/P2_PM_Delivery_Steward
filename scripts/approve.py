@@ -38,10 +38,11 @@ from spine.approval.proposals import ProposalNotFoundError, ProposalStore
 from pm.approval import service
 from pm.approval.audit import audit_trail, describe
 from pm.approval.settings import describe_for
+from pm.instance import InstanceRefused, entered
 
 
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def _parser(instance: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], parents=[instance] if instance else [])
     parser.add_argument("--db", default=None, help="database path (default: data/pm.db)")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list")
@@ -71,7 +72,12 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    try:
+        instance = entered(argv)  # first: the database and the approvers are the instance's
+    except InstanceRefused as error:
+        print(f"{error}. Nothing was done.")
+        return 2
+    args = _parser(instance).parse_args(argv)
     kwargs = {"db_path": args.db} if args.db else {}
 
     if args.command == "list":
