@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from spine.approval.proposals import Proposal
+from spine.approval.proposals import APPROVED, Proposal
 
 from pm.adapters.teams import get_teams_publisher
 from pm.approval.proposals import (
@@ -35,6 +35,8 @@ def propose_for_approval(
     except Exception as exc:  # noqa: BLE001 - a failed proposal must not take the scheduled job down
         return FAILED, f"{type(exc).__name__}: {exc}", None
     if not created:
+        if proposal.status == APPROVED:  # approved and never sent. Not sent again from here: Teams may have taken it
+            return AUTO_SEND_FAILED, f"approved but not sent (proposal {proposal.id})", proposal.id
         return ALREADY_PROPOSED, f"a proposal for {local_date} already exists (status {proposal.status})", proposal.id
 
     waiting = f"awaiting approval (proposal {proposal.id})"

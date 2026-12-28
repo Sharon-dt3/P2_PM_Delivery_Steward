@@ -133,7 +133,7 @@ def test_the_scheduler_closing_ends_the_wait_at_once(job) -> None:
 
     ended = run(clock)
 
-    assert ended.status == NO_DATA and ended.skip_reason.startswith("stopped while waiting")
+    assert ended.status == NO_DATA and ended.not_done_reason.startswith("stopped while waiting") and ended.skip_reason == ""
     assert (made.asked, len(clock.slept)) == (1, 1)
 
 

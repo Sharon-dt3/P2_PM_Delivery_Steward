@@ -149,12 +149,13 @@ class CatchUp:
     def __init__(
         self, scheduler, ledger: RunLedger, *, lookback: timedelta = DEFAULT_LOOKBACK, grace: timedelta = DEFAULT_GRACE,
         succeeded: Callable[[str, object], bool] | None = None, hold: Callable[[Callable], dict | None] | None = None,
-        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), why_not: Callable[[str, object], str] | None = None,
     ) -> None:
         self._scheduler, self._ledger = scheduler, ledger
         self._lookback, self._grace = lookback, grace
         self._succeeded = succeeded or (lambda job_id, result: True)
         self._hold = hold or (lambda func: None)
+        self._why_not = why_not or (lambda job_id, result: "")  # the caller's words for a run that is not done
         self._clock = clock
         self._begun: set[tuple[str, datetime]] = set()  # runs whose start is noted and whose end is not yet
         self._ended_first: set[tuple[str, datetime]] = set()  # runs whose end was noted before their start was (see _on_submitted)
@@ -222,6 +223,10 @@ class CatchUp:
         reason = "the job reported it had not done its work" + (f" (status {status})" if status else "") + "; it is tried again at the next start"
         if quiet:
             reason = f"{SKIPPED_PREFIX}{quiet}"
+        try:
+            reason = self._why_not(job_id, event.retval) or reason
+        except Exception as exc:  # noqa: BLE001 - as above: the run is still recorded as not done
+            logger.error("catch_up_reason_failed job=%s error=%s: %s", job_id, type(exc).__name__, exc)
         self._noting(job_id, "failure", lambda: self._ledger.fail(job_id, scheduled_for, reason, self._clock()))
 
     @staticmethod

@@ -40,6 +40,7 @@ FAILED = "failed"
 NOT_ATTEMPTED = "not_attempted"
 AUTO_SENT = "auto_sent"  # approved by the system under auto-approve, and sent
 AUTO_SEND_FAILED = "auto_send_failed"  # approved by the system; the send failed (retryable)
+FAILED_DELIVERY = frozenset({FAILED, AUTO_SEND_FAILED})  # the message was not put up, or did not go: a run that made it is not done
 
 
 def _made(proposal: Proposal, db_path: str | Path) -> tuple[Proposal, bool]:

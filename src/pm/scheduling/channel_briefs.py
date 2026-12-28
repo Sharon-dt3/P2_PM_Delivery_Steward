@@ -93,7 +93,7 @@ def run_evening_brief(*args, wait: timedelta | None = None, every: float = EVENI
     while holding and _is_waiting_for_record(result):
         logger.info("%s: P1's record for the day is not written yet; asking again in %s seconds", result.channel_name, every)
         if sleep(every):  # the scheduler is closing
-            return replace(result, skip_reason="stopped while waiting for the day's work summary; the next start makes this brief up")
+            return replace(result, not_done_reason="stopped while waiting for the day's work summary; the next start makes this brief up")
         holding = clock() < deadline
         result = make(hold_for_record=holding)
     return result

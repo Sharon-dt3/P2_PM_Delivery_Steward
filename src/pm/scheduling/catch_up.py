@@ -27,6 +27,7 @@ from pathlib import Path
 
 from spine.scheduling.catchup import DEFAULT_GRACE, CatchUp, CatchUpItem, RunLedger
 
+from pm.approval.proposals import FAILED_DELIVERY
 from pm.approval.service import load_approval_policy
 from pm.jobs import (
     channel_brief_job,
@@ -78,8 +79,24 @@ def tick_interval() -> timedelta | None:
     return timedelta(minutes=minutes) if minutes else None
 
 
+UNSENT = "a message did not go to Teams; if the approvals page lists it, send it again there"
+
+
+def unsent(result: object) -> bool:
+    """Whether a message the job made did not go, for a job with one message or one per channel."""
+    deliveries = [getattr(result, "delivery_status", None), *(post.status for post in getattr(result, "posts", ()))]
+    return any(delivery in FAILED_DELIVERY for delivery in deliveries)
+
+
+def why_not_done(job_id: str, result: object) -> str:
+    """What to record for a run that is not done, when the job can say more than its status. "" when it cannot."""
+    return UNSENT if unsent(result) else getattr(result, "not_done_reason", "")
+
+
 def succeeded(job_id: str, result: object) -> bool:
-    """Whether a job's return value says it did its work."""
+    """Whether a job's return value says it did its work. A message that did not go is work not done."""
+    if unsent(result):
+        return False
     if job_id == weekly.JOB_ID:
         return result is not None
     for prefix, statuses in _DONE_STATUSES.items():
@@ -123,7 +140,7 @@ def enable(
     now = now or datetime.now(timezone.utc)
     existed = _has_ledger(db_path)
     ledger = RunLedger(db_path, now=now)
-    catch_up = CatchUp(scheduler, ledger, lookback=window, grace=DEFAULT_GRACE, succeeded=succeeded, hold=hold)
+    catch_up = CatchUp(scheduler, ledger, lookback=window, grace=DEFAULT_GRACE, succeeded=succeeded, hold=hold, why_not=why_not_done)
     catch_up.listen()
     items = catch_up.plan(now)
     catch_up.schedule(items)
