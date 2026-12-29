@@ -13,7 +13,7 @@ from spine.approval.proposals import APPLIED
 from pm.approval import service
 from pm.approval.proposals import BRIEF_PROPOSAL_TYPE
 from pm.channelbrief import closed_risks
-from pm.channelbrief.tracker_section import TrackerSection
+from pm.risk.closing import RISK_CLOSE_PROPOSAL_TYPE
 from pm.risklog.csv_store import CsvRiskLog
 from pm.storage.db import get_connection
 
@@ -33,10 +33,6 @@ def posted(db: Path, day: str, content: str = LISTED, *, channel: str = CHANNEL,
         conn.commit()
     finally:
         conn.close()
-
-
-def section(content: str = "## Open risks (0)\n- none recorded") -> TrackerSection:
-    return TrackerSection("Jira", content, [], (), has_news=False)
 
 
 def close(db: Path, risk_id: str = "RISK-001", who: str = "lead"):
@@ -76,35 +72,76 @@ def test_an_entry_is_closed_only_once(seeded_db_path):
     assert "already closed" in again.detail
 
 
-def test_a_brief_says_a_risk_the_last_one_listed_has_closed(seeded_db_path):
-    posted(seeded_db_path, "2026-09-17")
+LATER = "2099-01-02"  # a brief posted after anything a test closes
+NO_SPRINT = "**From Jira**\n\nNot available: no sprint is running."
+
+
+def told(db, day: str = "2026-09-18") -> str:
+    return closed_risks.closed_block(db, CHANNEL, day)
+
+
+def test_a_closing_is_said_even_when_the_last_brief_listed_no_risks(seeded_db_path):
+    posted(seeded_db_path, "2026-09-17", NO_SPRINT)
     close(seeded_db_path)
 
-    told = closed_risks.with_closed_risks(section(), seeded_db_path, CHANNEL, "2026-09-18")
-
-    assert "## Closed since the last brief (1)\n- RISK-001: " in told.content
-    assert told.has_news
-    assert closed_risks.listed_open(told.content) == ()
+    assert told(seeded_db_path).startswith("## Closed since the last brief (1)\n- RISK-001: ")
 
 
-def test_it_is_said_once_the_next_brief_compares_with_the_one_that_said_it(seeded_db_path):
+def test_it_is_said_once_the_next_brief_does_not_repeat_it(seeded_db_path):
     posted(seeded_db_path, "2026-09-17")
     close(seeded_db_path)
-    told = closed_risks.with_closed_risks(section(), seeded_db_path, CHANNEL, "2026-09-18")
-    posted(seeded_db_path, "2026-09-18", told.content)
+    posted(seeded_db_path, LATER, f"{NO_SPRINT}\n\n{told(seeded_db_path)}")
 
-    later = closed_risks.with_closed_risks(section(), seeded_db_path, CHANNEL, "2026-09-19")
-
-    assert closed_risks.HEADING not in later.content
+    assert told(seeded_db_path, "2099-01-03") == ""
 
 
-@pytest.mark.parametrize("how", ["still open", "no brief yet", "another channel", "not posted"])
-def test_nothing_is_said_without_a_posted_brief_of_this_channel_listing_a_risk_since_closed(seeded_db_path, how):
-    if how != "no brief yet":
+def test_a_hand_edit_of_the_log_is_said_when_the_last_brief_listed_the_entry(seeded_db_path):
+    posted(seeded_db_path, "2026-09-17")
+    close(seeded_db_path)
+    _forget_the_audit(seeded_db_path)
+
+    assert "- RISK-001: " in told(seeded_db_path)
+
+
+def test_an_approved_closing_proposal_is_said_too(seeded_db_path):
+    posted(seeded_db_path, "2026-09-17", NO_SPRINT)
+    close(seeded_db_path)
+    _forget_the_audit(seeded_db_path)
+    conn = get_connection(seeded_db_path)
+    try:
+        conn.execute(
+            "INSERT INTO proposals (id, type, status, payload, original_model_output, source_refs, created_at, idempotency_key)"
+            " VALUES ('closing', ?, ?, json_object('risk_id', 'RISK-001'), '{}', '[]', '2026-09-17T03:00:00+00:00', 'closing')",
+            (RISK_CLOSE_PROPOSAL_TYPE, APPLIED),
+        )
+        conn.execute(
+            "INSERT INTO audit (actor, action, entity_type, entity_id, details, created_at)"
+            " VALUES ('lead', 'proposal.approved', 'proposal', 'closing', '{}', '2026-09-17T04:00:00+00:00')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert "- RISK-001: " in told(seeded_db_path)
+
+
+def _forget_the_audit(db: Path) -> None:
+    conn = get_connection(db)
+    try:
+        conn.execute("DELETE FROM audit WHERE action = 'risk.closed'")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("how", ["still open", "no brief yet", "another channel", "not posted", "closed before the last brief"])
+def test_nothing_is_said_when_there_is_no_news_of_a_closing(seeded_db_path, how):
+    if how not in ("no brief yet", "closed before the last brief"):
         posted(seeded_db_path, "2026-09-17", channel="19:other@thread.tacv2" if how == "another channel" else CHANNEL,
                status="rejected" if how == "not posted" else APPLIED)
     if how != "still open":
         close(seeded_db_path)
-    made = section()
+    if how == "closed before the last brief":
+        posted(seeded_db_path, LATER, NO_SPRINT)
 
-    assert closed_risks.with_closed_risks(made, seeded_db_path, CHANNEL, "2026-09-18") is made
+    assert told(seeded_db_path, "2099-01-03" if how == "closed before the last brief" else "2026-09-18") == ""

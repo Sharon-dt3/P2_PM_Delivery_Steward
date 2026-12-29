@@ -146,11 +146,13 @@ def render_message(facts: ChannelBriefFacts, *, label: str = "") -> str:
 
 def render_with_tracker(
     kind: str, tracker_name: str, local_date: str, *, tracker_content: str | None, tracker_missing: str = "", facts: ChannelBriefFacts | None = None,
-    chat_missing: str = "", label: str = "", chat: bool = True, commits: tuple = (),
+    chat_missing: str = "", label: str = "", chat: bool = True, commits: tuple = (), closed: str = "",
 ) -> str:
     """A morning brief or end-of-day summary made with the tracker: the tracker's part first, then the chat's. A part that could not be made says so in one line instead of
     vanishing."""
     out = [f"**From {tracker_name}**", "", tracker_content if tracker_content is not None else f"Not available: {tracker_missing}."]
+    if closed:
+        out += ["", closed]
     if facts is not None:
         out += ["", "**From the team chat**", "", render_content(facts)]
     elif chat:
