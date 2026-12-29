@@ -28,6 +28,15 @@ nothing written to the tracker.
   it applies where a threshold is configured, as it is live.
 - It reads the risk log itself, so an entry already closed there by hand is not asked about.
 
+## Closing an entry yourself
+
+`scripts/approve.py close-risk RISK_ID --as WHO [--reason TEXT]` (with `--instance FOLDER` for a project's own agent) closes an open entry, whether or
+not its item was ever blocked, and also one with no item. WHO must be in `PM_APPROVER_IDS`. Only the log is written, and the audit records who and why.
+DEB's **What changed** page runs this command from its **Close** button.
+
+The next morning brief lists it under **Closed since the last brief**, once: the entry was under **Open risks** in the channel's last brief and the log
+no longer shows it open. That holds however it was closed (this command, an approved proposal, a hand edit).
+
 ## Editing the risk log by hand
 
 The CSV is the record; the briefs, the weekly report and this job read the database's copy of it. The copy follows a write made by approving, and is

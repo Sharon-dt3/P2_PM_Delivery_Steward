@@ -29,13 +29,13 @@ AUTO_APPROVER = "system:auto-approve"  # the actor recorded when the system appr
 
 
 def write_audit(
-    db_path: str | Path, *, actor: str, action: str, proposal_id: str, details: dict | None = None
+    db_path: str | Path, *, actor: str, action: str, proposal_id: str, details: dict | None = None, entity_type: str = "proposal"
 ) -> None:
     conn = get_connection(db_path)
     try:
         conn.execute(
             "INSERT INTO audit (actor, action, entity_type, entity_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (actor, action, "proposal", proposal_id, json.dumps(details or {}), datetime.now(timezone.utc).isoformat()),
+            (actor, action, entity_type, proposal_id, json.dumps(details or {}), datetime.now(timezone.utc).isoformat()),
         )
         conn.commit()
     finally:

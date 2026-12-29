@@ -37,6 +37,7 @@ from pm.channel.batches import (
     plan_batches,
 )
 from pm.channel.record import load_record
+from pm.item_keys import ItemKeys
 
 CHANNEL = "19:proj-gamma@thread.tacv2"
 
@@ -116,7 +117,7 @@ def test_a_blocker_on_an_item_with_no_open_risk_entry_becomes_a_risk_entry_with_
     plan = _plan(world)
 
     entries = {(i["related_item_id"], i["reference"]["message_id"]): i for i in plan.risk_items}
-    assert set(entries) == {("PM-014", "m4"), (None, "m6")}  # PM-023 already has RISK-001; PM-999 is unknown
+    assert set(entries) == {("PM-014", "m4"), (None, "m6"), (None, "m7")}  # PM-023 already has RISK-001; PM-999 is unknown
     assert entries[("PM-014", "m4")]["suggested_owner"] == "olivia.dupree"  # PM-014's assignee in the tracker
     assert entries[(None, "m6")]["suggested_owner"] is None
     assert "severity" not in entries[("PM-014", "m4")]  # not guessed: the lead sets it
@@ -127,7 +128,7 @@ def test_what_is_skipped_is_listed_with_the_reason(world):
 
     reasons = {(s["set"], s["message_id"]): s["reason"] for s in plan.skipped}
     assert "PM-999" in reasons[("tracker", "m7")] and "not in the tracker" in reasons[("tracker", "m7")]
-    assert "PM-999" in reasons[("risk", "m7")]
+    assert ("risk", "m7") not in reasons  # the blocker is still recorded, with no ticket
     assert "RISK-001" in reasons[("risk", "m5")] and "already" in reasons[("risk", "m5")]
     assert "names no tracker item" in reasons[("tracker", "m2")] and ("tracker", "m3") in reasons
 
@@ -204,6 +205,55 @@ def test_one_message_that_is_both_an_update_and_a_blocker_is_two_items(world):
     assert sorted(i["reference"]["section"] for i in plan.tracker_items) == ["blocker", "update"]
 
 
+def test_a_blocker_with_a_wrong_ticket_number_is_a_risk_with_no_ticket_and_no_new_item(world):
+    data = record_dict(updates=[], decisions=[], questions=[], blockers=[{"message_id": "m7", "text": "PM-999 is blocked on a vendor.", "quote": None}])
+
+    plan = _plan(world, data)
+
+    (risk,) = plan.risk_items
+    assert risk["related_item_id"] is None and "PM-999" in risk["description"]
+    assert plan.tracker_items == []
+
+
+def test_a_wrong_ticket_number_does_not_swallow_another_blocker_in_the_same_message(world):
+    data = record_dict(
+        updates=[], decisions=[], questions=[],
+        blockers=[
+            {"message_id": "m1", "text": "PM-999 cannot be found.", "quote": None},
+            {"message_id": "m1", "text": "I have no access to the staging environment.", "quote": None},
+        ],
+    )
+
+    plan = _plan(world, data)
+
+    assert sorted(r["description"] for r in plan.risk_items) == ["I have no access to the staging environment.", "PM-999 cannot be found."]
+    assert [i["source_text"] for i in plan.tracker_items] == ["I have no access to the staging environment."]
+
+
+def test_in_a_shared_channel_a_wrong_ticket_number_is_still_nobodys(world):
+    plan = plan_batches(load_record(world.file()), replace(world.view, takes_unnamed=False))
+
+    assert "PM-999" in {(s["set"], s["message_id"]): s["reason"] for s in plan.skipped}[("risk", "m7")]
+
+
+@pytest.mark.parametrize("typed", ["pm-014", "Pm-014", "PM\u2010014", "PM\u2011014", "PM\u2013014", "PM\u2212014"])
+def test_a_ticket_typed_in_small_letters_or_with_another_dash_is_that_ticket(world, typed):
+    data = record_dict(updates=[{"message_id": "m1", "text": f"Still on {typed} today.", "quote": None}], decisions=[], questions=[], blockers=[])
+
+    plan = plan_batches(load_record(world.file(data)), replace(world.view, keys=ItemKeys(("PM",))))
+
+    assert [i["item_id"] for i in plan.tracker_items] == ["PM-014"]
+
+
+@pytest.mark.parametrize("typed", ["pm014", "PM 014", "XPM-014", "PM-014-x", "PM\u2014014"])
+def test_the_dash_is_still_needed_and_a_longer_word_names_nothing(typed):
+    assert ItemKeys(("PM",)).find_typed(f"on {typed} today") == []
+
+
+def test_typed_text_is_read_strictly_when_the_trackers_projects_are_not_known():
+    assert ItemKeys().find_typed("on covid-19 and PM-014") == ItemKeys().find("on covid-19 and PM-014")
+
+
 # --- the two proposals ------------------------------------------------------------------------------------------------------
 
 
@@ -216,7 +266,7 @@ def test_consuming_a_record_proposes_two_batches_and_writes_nothing_else(world):
     tracker, risk = ProposalStore(world.db).get(result.tracker.proposal_id), ProposalStore(world.db).get(result.risk.proposal_id)
     assert (tracker.type, tracker.status) == (CHANNEL_TRACKER_PROPOSAL_TYPE, PENDING)
     assert (risk.type, risk.status) == (CHANNEL_RISK_PROPOSAL_TYPE, PENDING)
-    assert len(tracker.payload["items"]) == 5 and len(risk.payload["items"]) == 2
+    assert len(tracker.payload["items"]) == 5 and len(risk.payload["items"]) == 3
     assert tracker.payload["channel_id"] == CHANNEL and tracker.payload["date"] == "2026-09-18" and tracker.payload["record_schema_version"] == "1.0"
     assert f"teams:{CHANNEL}:m4" in tracker.source_refs and f"teams:{CHANNEL}:m6" in risk.source_refs
     assert tracker.original_model_output["items"] == tracker.payload["items"]  # what was proposed, kept as it was
@@ -229,7 +279,7 @@ def test_a_tracker_that_is_only_read_gets_no_tracker_batch_and_the_risk_batch_is
 
     assert (result.tracker.proposal_id, result.tracker.items) == (None, 0)
     risk = ProposalStore(world.db).get(result.risk.proposal_id)
-    assert risk.status == PENDING and len(risk.payload["items"]) == 2
+    assert risk.status == PENDING and len(risk.payload["items"]) == 3
     reasons = [s["reason"] for s in result.skipped if s["set"] == "tracker"]
     assert reasons.count("the tracker is read-only here, so no change to it is proposed") == 5
 
@@ -282,7 +332,7 @@ def test_approving_the_risk_batch_is_the_one_step_that_writes_to_the_risk_log(wo
 
     after = _counts(world.db)
     assert approved.outcome == service.APPLIED_OUTCOME
-    assert {k: after[k] - before[k] for k in after} == {"items": 0, "comments": 0, "risks": 2, "proposals": 0, "commitments": 0}
+    assert {k: after[k] - before[k] for k in after} == {"items": 0, "comments": 0, "risks": 3, "proposals": 0, "commitments": 0}
 
 
 def test_reading_the_same_record_again_proposes_nothing_new(world):
@@ -303,7 +353,7 @@ def test_a_rejected_item_is_not_proposed_again(world):
 
     again = world.consume()
 
-    assert again.risk.proposal_id is None and again.risk.created is False and again.risk.remembered == 2
+    assert again.risk.proposal_id is None and again.risk.created is False and again.risk.remembered == 3
     assert _counts(world.db)["proposals"] == 2
 
 
@@ -338,7 +388,7 @@ def test_a_dry_run_plans_and_proposes_nothing(world):
 
     result = world.consume(dry_run=True)
 
-    assert result.tracker.proposal_id is None and result.tracker.items == 5 and result.risk.items == 2
+    assert result.tracker.proposal_id is None and result.tracker.items == 5 and result.risk.items == 3
     assert _counts(world.db) == before
 
 

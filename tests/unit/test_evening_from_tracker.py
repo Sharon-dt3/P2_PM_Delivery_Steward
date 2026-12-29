@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -145,3 +146,80 @@ def test_a_second_p2_gets_an_evening_summary_only_when_the_tracker_is_in_it(tmp_
 
     assert "channel_evening" not in without
     assert "channel_evening" in with_it and "(the tracker, then the chat)" in with_it
+
+
+# ---- what is different since the last summary: removed, new and handed over tickets, and changes made overnight
+
+
+def change(db, *statements):
+    conn = sqlite3.connect(db)
+    for sql, values in statements:
+        conn.execute(sql, values)
+    conn.commit()
+    conn.close()
+
+
+def overnight(db):
+    """Between the 16th's summary and the 17th's morning: one ticket goes, one arrives, one changes hands, one is finished."""
+    conn = sqlite3.connect(db)
+    removed, handed, finished = [r[0] for r in conn.execute("SELECT id FROM items WHERE status != 'done' ORDER BY id LIMIT 3")]
+    before = conn.execute("SELECT status, assignee_id FROM items WHERE id = ?", (finished,)).fetchone()[0]
+    owner, sprint = conn.execute("SELECT assignee_id, sprint_id FROM items WHERE id = ?", (handed,)).fetchone()
+    other = conn.execute("SELECT id FROM assignees WHERE id != ? ORDER BY id LIMIT 1", (owner or "",)).fetchone()[0]
+    conn.close()
+    night = "2026-09-16T18:00:00+00:00"  # 23:30 in Colombo: after that day's summary, before the next morning
+    change(
+        db,
+        ("DELETE FROM item_comments WHERE item_id = ?", (removed,)),
+        ("DELETE FROM item_transitions WHERE item_id = ?", (removed,)),
+        ("DELETE FROM items WHERE id = ?", (removed,)),
+        ("INSERT INTO items (id, title, status, sprint_id, assignee_id, created_at) VALUES ('PM-900', 'Brand new', 'backlog', ?, NULL, '2026-09-17')", (sprint,)),
+        ("UPDATE items SET assignee_id = ? WHERE id = ?", (other, handed)),
+        ("UPDATE items SET status = 'done' WHERE id = ?", (finished,)),
+        ("INSERT INTO item_transitions (item_id, from_status, to_status, changed_at) VALUES (?, ?, 'done', ?)", (finished, before, night)),
+    )
+    return removed, handed, finished
+
+
+def test_removed_new_handed_over_and_overnight_changes_are_listed_against_the_last_summary(seeded_db_path, outcomes, p1):
+    run(seeded_db_path, outcomes, p1)
+    removed, handed, finished = overnight(seeded_db_path)
+
+    message = run(seeded_db_path, outcomes, p1, moment=QUIET).message
+
+    assert "What changed since the last summary (16 Sep 17:45)." in message
+    other = "\n".join(section(message, "Other changes"))
+    assert f"{removed}: " in other and "no longer in the tracker" in other
+    assert "PM-900: Brand new (new, now " in other
+    assert f"{handed}: " in other and "handed over" in other
+    assert any(line.startswith(f"- {finished}: ") for line in section(message, "Shipped"))
+
+
+def test_the_first_summary_compares_with_the_morning_as_before(seeded_db_path, outcomes, p1):
+    assert "What changed since 08:00." in run(seeded_db_path, outcomes, p1).message
+
+
+def test_a_second_run_the_same_day_still_compares_with_the_day_before(seeded_db_path, outcomes, p1):
+    run(seeded_db_path, outcomes, p1)
+    removed, _, _ = overnight(seeded_db_path)
+    outcomes("2026-09-17", updates=[evidence("m1", "Wrote the notes.")])
+    run(seeded_db_path, outcomes, p1, moment=QUIET)
+
+    again = run(seeded_db_path, outcomes, p1, moment=QUIET, dry_run=True)
+
+    assert "since the last summary (16 Sep 17:45)" in again.message and removed in again.message
+
+
+def test_a_dry_run_keeps_nothing_to_compare_with(seeded_db_path, outcomes, p1):
+    run(seeded_db_path, outcomes, p1, dry_run=True)
+
+    assert not list(Path(seeded_db_path).parent.glob("evening_seen/*.json"))
+
+
+def test_a_tracker_that_suddenly_returns_nothing_is_not_reported_as_everything_removed(seeded_db_path, outcomes, p1):
+    run(seeded_db_path, outcomes, p1)
+    change(seeded_db_path, ("DELETE FROM item_comments", ()), ("DELETE FROM item_transitions", ()), ("DELETE FROM items", ()))
+
+    result = run(seeded_db_path, outcomes, p1, moment=QUIET)
+
+    assert "no longer in the tracker" not in (result.message or "")

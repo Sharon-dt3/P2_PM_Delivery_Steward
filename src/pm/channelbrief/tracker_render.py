@@ -94,7 +94,7 @@ def render_tracker_facts(facts: MorningBriefFacts, tracker_name: str, *, deliver
 def _what_happened(item: EodItem) -> str:
     """The change in a few words, with who holds the ticket."""
     if item.kind == ADDED:
-        change = f"new today, now {_STATUS_WORDS.get(item.after_status, item.after_status)}"
+        change = f"new, now {_STATUS_WORDS.get(item.after_status, item.after_status)}"
     elif item.kind == REMOVED:
         change = "no longer in the tracker"
     elif item.kind == FLAPPED:

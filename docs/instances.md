@@ -42,8 +42,9 @@ read only if this Mac is signed in to GitHub for it.
 
 ## Approval cards
 
-A new risk-log entry is not recorded until one of the project's approvers (`PM_APPROVER_IDS`) says so (`PM_AUTO_RECORD_RISKS=0`; put `1` in the
-instance's `.env` to record them without asking). An instance has no card service of its own: the main one answers for every folder under `instances/`
+Once a day, after its channel's summary, an instance proposes the risk entries and ticket changes it finds in the chat (`PM_TRACKER_ONLY_BATCHES=1`). A new
+risk-log entry is recorded without asking (`PM_AUTO_RECORD_RISKS=1`; put `0` in the instance's `.env` to have the project's approvers, `PM_APPROVER_IDS`,
+asked first). A ticket change still waits for them. An instance has no card service of its own: the main one answers for every folder under `instances/`
 (`PM_INSTANCE_CARDS`, `pm.api.instance_cards`). Each card says which project it is and names a `recipient`, and a button press is decided with that
 project's own approvers and risk log.
 

@@ -10,7 +10,7 @@ _FROZEN_RISK_LOG = _Path(__file__).resolve().parents[2] / "src" / "pm" / "seed" 
 os.environ["PM_RISK_LOG_CSV"] = str(_FROZEN_RISK_LOG)
 # The approvals the operator removed (pm.approval.gates) are on in the live .env, and a module-scoped fixture runs before any per-test pin: one that
 # made a risk proposal then recorded it straight into the frozen log above (20 Dec 2026). So they are pinned off here too, before anything loads the .env.
-for _gate in ("PM_AUTO_SAVE_REPORTS_FOR", "PM_AUTO_RECORD_RISKS", "PM_AUTO_TRACKER_COMMENTS_PER_DAY", "PM_PROPOSE_TRACKER_WHEN_READ_ONLY", "PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN"):
+for _gate in ("PM_AUTO_SAVE_REPORTS_FOR", "PM_AUTO_RECORD_RISKS", "PM_AUTO_TRACKER_COMMENTS_PER_DAY", "PM_PROPOSE_TRACKER_WHEN_READ_ONLY", "PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN", "PM_JIRA_COMMENT_PROJECTS"):
     os.environ[_gate] = ""
 
 import sqlite3

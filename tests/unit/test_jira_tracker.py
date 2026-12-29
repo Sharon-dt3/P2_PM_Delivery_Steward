@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -29,6 +31,7 @@ from pm.adapters.tracker import (
     TrackerItem,
     TrackerMock,
 )
+from pm.approval.tracker_apply import plan_writes
 from pm.seed.build import CANONICAL_STATUSES
 from pm.state.snapshot import UNMAPPED, normalize_item
 
@@ -117,6 +120,10 @@ class FakeJira:
             if tail == "/changelog":
                 values = self.extra_history.get(key, found["changelog"]["histories"])
                 return httpx.Response(200, json={"values": values, "isLast": True})
+            if tail == "/comment" and request.method == "POST":
+                made = {"id": "900", "author": {"accountId": "me"}, "created": stamp(9), "body": json.loads(request.content)["body"]}
+                self.comments.setdefault(key, []).append(made)
+                return httpx.Response(201, json=made)
             if tail == "/comment":
                 comments = self.comments.get(key, [])
                 start = int(params.get("startAt", 0))
@@ -836,3 +843,78 @@ def test_a_sprint_field_lookup_that_failed_is_asked_again_and_not_remembered_as_
     with pytest.raises(JiraError):
         t.list_items()
     assert t.list_items()[0].sprint_id == "7"
+
+
+# ---- comments, where the operator allows them (PM_JIRA_COMMENT_PROJECTS)
+
+
+def posts(fake):
+    return [r for r in fake.requests if r.method == "POST"]
+
+
+def test_a_comment_is_added_in_an_allowed_project_and_reads_back_word_for_word():
+    fake = FakeJira([issue("RSA-1")])
+    t = tracker(fake, comment_projects=("RSA",))
+    words = "From p1-agent-test (2026-10-09): working on RSA-1 today"
+
+    made = t.add_comment("RSA-1", words, ["from-channel"])
+
+    assert (made.item_id, made.body) == ("RSA-1", words)
+    assert [c.body for c in t.list_comments("RSA-1")] == [words]  # so a second approval finds it and adds nothing
+    assert [r.url.path for r in posts(fake)] == ["/rest/api/3/issue/RSA-1/comment"]
+    assert t.writable is False  # comments are all it may write
+
+
+def test_a_project_not_on_the_list_is_never_written_to():
+    fake = FakeJira([issue("RSA-1")])
+    t = tracker(fake, comment_projects=("BA",))
+
+    assert t.refusal("comment", "RSA-1") == "comments are not allowed in Jira project RSA"
+    with pytest.raises(TrackerReadOnlyError):
+        t.add_comment("RSA-1", "hi")
+    assert posts(fake) == []
+
+
+def test_only_comments_are_written_even_where_allowed():
+    fake = FakeJira([issue("RSA-1")])
+    t = tracker(fake, comment_projects=("RSA",))
+
+    assert "only comments" in t.refusal("create", None)
+    with pytest.raises(TrackerReadOnlyError):
+        t.create_item(TrackerItem(id="RSA-9", title="x", status="backlog", sprint_id="1", created_at="2026-10-01"))
+    with pytest.raises(TrackerReadOnlyError):
+        t.transition("RSA-1", "done")
+    assert posts(fake) == []
+
+
+def test_a_comment_jira_did_not_confirm_is_not_sent_twice():
+    fake = FakeJira([issue("RSA-1")], fail={"/comment": [503, 503, 503]})
+    t = tracker(fake, comment_projects=("RSA",))
+
+    with pytest.raises(JiraError, match="did not add the comment to RSA-1 \\(HTTP 503\\)"):
+        t.add_comment("RSA-1", "hi")
+    assert len(posts(fake)) == 1
+
+
+def test_the_allowed_projects_are_named_one_by_one():
+    env = {"JIRA_BASE_URL": BASE, "JIRA_EMAIL": "me@example.invalid", "JIRA_API_TOKEN": "t", "PM_JIRA_PROJECTS": "*"}
+
+    assert JiraTrackerSettings.from_env(env).comment_projects == ()
+    assert JiraTrackerSettings.from_env({**env, "PM_JIRA_COMMENT_PROJECTS": " DEB, RSA "}).comment_projects == ("DEB", "RSA")
+    with pytest.raises(JiraError, match="not \\*"):
+        JiraTrackerSettings.from_env({**env, "PM_JIRA_COMMENT_PROJECTS": "*"})
+
+
+def test_approving_writes_only_what_may_be_written_and_says_what_was_left():
+    reference = {"channel_display_name": "p1-agent-test", "message_id": "m1", "date": "2026-10-09"}
+    items = [
+        {"kind": "comment", "item_id": "RSA-1", "body": "one", "reference": reference},
+        {"kind": "create", "title": "new", "status": "blocked", "reference": {**reference, "message_id": "m2"}, "source_text": "x"},
+    ]
+    batch = SimpleNamespace(type="channel_tracker_changes", payload={"items": items})
+    t = tracker(FakeJira([issue("RSA-1")]), comment_projects=("RSA",))
+
+    plan = plan_writes(batch, tracker=t)
+
+    assert [(op.kind, op.item_id) for op in plan.ops] == [("comment", "RSA-1")]
+    assert [s["reason"] for s in plan.skipped] == ["only comments can be written to Jira: a new ticket is not created from here"]

@@ -9,6 +9,7 @@ the Teams card calls, so a decision made here leaves the same records.
   approve ID --as WHO [--edit TEXT | --edit-file PATH] [--severity low|medium|high]
   reject  ID --as WHO [--reason TEXT]
   retry   ID                        redo an approved proposal whose send or risk-log write failed
+  close-risk RISK_ID --as WHO [--reason TEXT]   close an open risk-log entry, whatever its ticket's state
   audit   ID                        who decided, when, original vs applied
   why     ID                        why a pending proposal waits for a person (reads only)
   settings --as WHO                 where an approval goes, and whether WHO is accepted (reads only)
@@ -62,6 +63,10 @@ def _parser(instance: argparse.ArgumentParser | None = None) -> argparse.Argumen
     reject.add_argument("--reason")
     retry = sub.add_parser("retry")
     retry.add_argument("proposal_id")
+    close = sub.add_parser("close-risk")
+    close.add_argument("risk_id")
+    close.add_argument("--as", dest="approver", required=True)
+    close.add_argument("--reason")
     audit = sub.add_parser("audit")
     audit.add_argument("proposal_id")
     why = sub.add_parser("why")
@@ -108,7 +113,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
 
-    if args.command == "retry":
+    if args.command == "close-risk":
+        result = service.close_risk(args.risk_id, approver_id=args.approver, reason=args.reason, **kwargs)
+    elif args.command == "retry":
         result = service.send_approved(args.proposal_id, **kwargs)
     elif args.command == "approve":
         edited = args.edit

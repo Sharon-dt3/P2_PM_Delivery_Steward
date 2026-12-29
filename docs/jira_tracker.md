@@ -3,8 +3,10 @@
 P2 used to read its delivery tracker only from its own seeded database (`TrackerMock`). `pm.adapters.jira_tracker.JiraTracker` is the real one: it
 reads a Jira Cloud project through the same narrow `Tracker` interface, so nothing past the adapter knows Jira.
 
-**It is read-only.** It only sends GET requests. `create_item()`, `add_comment()` and `transition()` raise `TrackerReadOnlyError`, so an approved
-proposal that would write to the tracker is refused with that reason and nothing in Jira changes. Writing is a deliberate later step.
+**It is read-only unless you say otherwise.** It reads with GET requests, and `create_item()` and `transition()` always raise
+`TrackerReadOnlyError`. The one thing it can write is a comment, after a person approves it, and only in a project named in
+`PM_JIRA_COMMENT_PROJECTS` (keys, never `*`). With none named, an approved proposal that would write is refused with that reason
+and nothing in Jira changes. A comment is sent once and never retried, and is posted under the account of the API token.
 
 ## Turning it on
 

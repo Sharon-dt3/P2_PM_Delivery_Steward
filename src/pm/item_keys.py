@@ -39,6 +39,9 @@ def shape() -> str:
     return f"(?:{custom})"
 
 
+TYPED_DASHES = "-\u2010\u2011\u2013\u2212"  # a hyphen, the two Unicode hyphens, an en dash and a minus sign
+
+
 @dataclass(frozen=True)
 class ItemKeys:
     """The item ids of one tracker. `projects` is the list of its project keys, or None when only the general shape is known."""
@@ -68,6 +71,15 @@ class ItemKeys:
             if key not in found:
                 found.append(key)
         return found
+
+    def find_typed(self, text: str) -> list[str]:
+        """`find`, for what a person typed in a message: any letter case, and the dashes a phone or an editor puts in place of a hyphen. Only when
+        the tracker's projects are known, so that no other word with a number is taken for an item; otherwise exactly `find`."""
+        if not self.projects:
+            return self.find(text)
+        spelled = {p.casefold(): p for p in self.projects}
+        typed = re.compile(rf"(?<![\w-])({self.project_part()})[{TYPED_DASHES}](\d+)(?![\w-])", re.IGNORECASE)
+        return list(dict.fromkeys(f"{spelled[m.group(1).casefold()]}-{m.group(2)}" for m in typed.finditer(text or "")))
 
     def first(self, text: str, *, plan_rows_are_not_items: bool = False) -> str | None:
         keys = self.find(text, plan_rows_are_not_items=plan_rows_are_not_items)

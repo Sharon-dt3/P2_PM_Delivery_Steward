@@ -168,6 +168,10 @@ class Tracker(ABC):
         """Every comment on item_id, oldest first (empty for an item with none): what a writer needs to know a comment is already there
         before it adds it again. Raises ItemNotFoundError if item_id doesn't exist."""
 
+    def refusal(self, kind: str, item_id: str | None) -> str | None:
+        """Why this tracker will not take a write of this kind ("comment" or "create"), said before anything is approved. None: no objection."""
+        return None
+
     @abstractmethod
     def create_item(self, payload: TrackerItem) -> TrackerItem:
         """Raises DuplicateItemError if payload.id already exists."""

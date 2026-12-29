@@ -1,7 +1,8 @@
 """Jira Cloud as the delivery tracker (PM-04's interface, a real implementation). READ-ONLY.
 
 Same narrow interface as TrackerMock (pm.adapters.tracker.Tracker): items, one item, comments, transition history, sprints and the roster. Nothing past it
-knows Jira. It only ever sends GET requests, to Jira Cloud's REST API v3 and its Agile API. It never creates, edits, moves or comments on anything:
+knows Jira. It reads with GET requests to Jira Cloud's REST API v3 and its Agile API. The one thing it can write is a comment, and only in a project
+named in PM_JIRA_COMMENT_PROJECTS; with none named it writes nothing. It never creates, edits or moves anything:
 create_item(), add_comment() and transition() raise TrackerReadOnlyError, so an approved proposal that would write to the tracker is refused with that reason
 and nothing in Jira changes. Writing is a deliberate later step.
 
@@ -99,6 +100,7 @@ class JiraTrackerSettings:
     timezone: str = "Asia/Colombo"
     cache_seconds: int = 60
     max_issues: int = 20000
+    comment_projects: tuple[str, ...] = ()  # the only projects a comment may be added in (PM_JIRA_COMMENT_PROJECTS); none: Jira is only read
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> JiraTrackerSettings:
@@ -109,11 +111,15 @@ class JiraTrackerSettings:
         projects = tuple(p.strip() for p in env["PM_JIRA_PROJECTS"].split(",") if p.strip())
         if "*" in projects and projects != ("*",):
             raise JiraError("PM_JIRA_PROJECTS: * (every project the account can see) cannot be combined with project keys")
+        comment_projects = tuple(p.strip() for p in env.get("PM_JIRA_COMMENT_PROJECTS", "").split(",") if p.strip())
+        if "*" in comment_projects:
+            raise JiraError("PM_JIRA_COMMENT_PROJECTS takes project keys, not *: name each project that may be written to")
         return cls(
             base_url=env["JIRA_BASE_URL"].strip().rstrip("/"),
             email=env["JIRA_EMAIL"].strip(),
             token=env["JIRA_API_TOKEN"].strip(),
             projects=projects,
+            comment_projects=comment_projects,
             status_map=StatusMap.from_file(env.get("PM_JIRA_STATUS_MAP") or DEFAULT_STATUS_MAP_PATH),
             timezone=env.get("PM_JIRA_TIMEZONE", "Asia/Colombo").strip() or "Asia/Colombo",
         )
@@ -129,6 +135,16 @@ def parse_jira_time(text: str) -> datetime:
         value = value[:-2] + ":" + value[-2:]
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _project_of(item_id: str) -> str:
+    return item_id.rsplit("-", 1)[0]
+
+
+def adf_document(text: str) -> dict[str, Any]:
+    """Plain text as a Jira rich-text body, a paragraph for each line: what `adf_text` reads back."""
+    paragraphs = [{"type": "paragraph", "content": [{"type": "text", "text": line}]} for line in text.splitlines() if line.strip()]
+    return {"type": "doc", "version": 1, "content": paragraphs}
 
 
 def adf_text(node: Any) -> str:
@@ -433,10 +449,39 @@ class JiraTracker(Tracker):
             counts[name] = counts.get(name, 0) + 1
         return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
 
-    # ---- writes: not enabled
+    # ---- writes: a comment, in the projects the operator named; nothing else
+
+    def refusal(self, kind: str, item_id: str | None) -> str | None:
+        allowed = self._s.comment_projects
+        if not allowed:
+            return None  # nothing may be written: each write says so itself
+        if kind != "comment":
+            return "only comments can be written to Jira: a new ticket is not created from here"
+        project = _project_of(item_id or "")
+        return None if project in allowed else f"comments are not allowed in Jira project {project}"
 
     def add_comment(self, item_id: str, body: str, tags: list[str] | None = None) -> ItemComment:
-        raise TrackerReadOnlyError("the Jira tracker is read-only: this comment was not added to Jira")
+        """Jira keeps no tags on a comment, so they are only handed back. Sent once and never retried: an answer that was lost may still have
+        added it, and `list_comments` is how a second try finds that out."""
+        if _project_of(item_id) not in self._s.comment_projects:
+            raise TrackerReadOnlyError("the Jira tracker is read-only: this comment was not added to Jira")
+        self._one(item_id)  # an item that is not there raises before anything is sent
+        try:
+            response = self._http.request("POST", f"/rest/api/3/issue/{item_id}/comment", json={"body": adf_document(body)})
+        except httpx.TransportError as exc:
+            raise JiraError(f"no answer from Jira ({type(exc).__name__}): check {item_id} for the comment before trying again") from None
+        if response.status_code != 201:
+            why = ": the account or its token may not add comments there" if response.status_code in (401, 403) else ""
+            raise JiraError(f"Jira did not add the comment to {item_id} (HTTP {response.status_code}){why}")
+        made = response.json()
+        return ItemComment(
+            id=int(made["id"]),
+            item_id=item_id,
+            author_id=(made.get("author") or {}).get("accountId"),
+            body=body,
+            tags=list(tags or []),
+            created_at=parse_jira_time(made["created"]).astimezone(timezone.utc).isoformat(),
+        )
 
     def create_item(self, payload: TrackerItem) -> TrackerItem:
         raise TrackerReadOnlyError("the Jira tracker is read-only: this item was not created in Jira")

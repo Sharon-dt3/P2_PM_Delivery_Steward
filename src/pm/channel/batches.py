@@ -146,7 +146,7 @@ def _title(text: str) -> str:
 
 
 def _named_items(line: Evidence, keys: ItemKeys) -> list[str]:
-    return keys.find(f"{line.text} {line.quote or ''}")
+    return keys.find_typed(f"{line.text} {line.quote or ''}")
 
 
 def _reference(record: ChannelRecord, line: Evidence) -> dict:
@@ -162,16 +162,31 @@ def _fingerprint(set_name: str, kind: str, record: ChannelRecord, line: Evidence
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
-def _one_per_message(lines: list[Evidence]) -> list[Evidence]:
+def _names_only_missing_items(line: Evidence, view: TrackerView) -> bool:
+    named = _named_items(line, view.keys)
+    return bool(named) and not any(i in view.items for i in named)
+
+
+def _one_per_message(lines: list[Evidence], view: TrackerView) -> list[Evidence]:
     """P1 splits a long message into several grounded lines. The reference is the message, so the lines of one message in one
-    section are one thing here: their words joined, the first verbatim quote P1 gave."""
-    groups: dict[tuple[str, str], list[Evidence]] = {}
+    section are one thing here: their words joined, the first verbatim quote P1 gave. A blocker naming only items the tracker does
+    not have stays apart, so that a wrong number cannot take the message's other blockers with it."""
+    groups: dict[tuple[str, str, bool], list[Evidence]] = {}
     for line in lines:
-        groups.setdefault((line.message_id, line.section), []).append(line)
+        apart = line.section == "blocker" and _names_only_missing_items(line, view)
+        groups.setdefault((line.message_id, line.section, apart), []).append(line)
     return [
         Evidence(message_id, " ".join(_words(m.text) for m in members), next((m.quote for m in members if m.quote), None), section)
-        for (message_id, section), members in groups.items()
+        for (message_id, section, _), members in groups.items()
     ]
+
+
+def _unticketed_risk(record: ChannelRecord, line: Evidence, reference: dict) -> dict:
+    return {
+        "kind": "new_risk", "related_item_id": None, "title": _title(line.text), "description": _words(line.text),
+        "suggested_owner": None, "source_text": line.text, "reference": reference,
+        "fingerprint": _fingerprint(RISK_SET, "new_risk", record, line, None),
+    }
 
 
 def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
@@ -186,7 +201,7 @@ def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
     def skip(set_name: str, line: Evidence, reason: str) -> None:
         plan.skipped.append({"set": set_name, "message_id": line.message_id, "section": line.section, "reason": reason})
 
-    for line in _one_per_message(record.evidence()):
+    for line in _one_per_message(record.evidence(), view):
         named = _named_items(line, view.keys)
         known = [i for i in named if i in view.items]
         unknown = [i for i in named if i not in view.items]
@@ -196,7 +211,10 @@ def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
             reason = f"names {', '.join(unknown)}, which is not in the tracker"
             skip(TRACKER_SET, line, reason)
             if blocker and not known:
-                skip(RISK_SET, line, reason)
+                if view.takes_unnamed:  # the blocker is real even when its number is wrong: it is recorded, tied to no item
+                    add(plan.risk_items, _unticketed_risk(record, line, reference))
+                else:
+                    skip(RISK_SET, line, reason)
 
         for item_id in known:
             add(plan.tracker_items, {
@@ -227,11 +245,7 @@ def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
                     "sprint_id": view.sprint_covering(record.date), "source_text": line.text, "reference": reference,
                     "fingerprint": _fingerprint(TRACKER_SET, "create", record, line, None),
                 })
-                add(plan.risk_items, {
-                    "kind": "new_risk", "related_item_id": None, "title": _title(line.text), "description": _words(line.text),
-                    "suggested_owner": None, "source_text": line.text, "reference": reference,
-                    "fingerprint": _fingerprint(RISK_SET, "new_risk", record, line, None),
-                })
+                add(plan.risk_items, _unticketed_risk(record, line, reference))
             else:
                 skip(TRACKER_SET, line, "names no tracker item")
     if not view.writable and not _proposes_when_read_only():

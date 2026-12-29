@@ -38,6 +38,7 @@ from pm.channel.summarizer import (
     follows,
     shared_with_another_project,
 )
+from pm.channelbrief.closed_risks import with_closed_risks
 from pm.channelbrief.commits import commit_lines, repos_for
 from pm.channelbrief.facts import (
     MORNING,
@@ -191,9 +192,11 @@ def _brief_with_tracker(
     kind = base["kind"]
     try:
         if kind == MORNING:
-            section = tracker_section(moment, config.timezone, db_path=db_path)
+            section = with_closed_risks(tracker_section(moment, config.timezone, db_path=db_path), db_path, config.channel_id, local_date)
         else:
-            section = tracker_changes_section(moment, config.timezone, since=config.morning_brief_time, db_path=db_path)
+            section = tracker_changes_section(
+                moment, config.timezone, since=config.morning_brief_time, db_path=db_path, channel_id=config.channel_id,
+            )
     except NoTrackerBrief as exc:
         tracker_problem = str(exc)
         tracker_broke = exc.__cause__ is not None  # a cause means it could not be read; none means there was nothing to report
@@ -207,6 +210,8 @@ def _brief_with_tracker(
     if facts is None and not commits and (section is None or not section.has_news):
         why = "; ".join(filter(None, (tracker_problem or "nothing changed in the tracker", record_problem)))
         name = section.tracker_name if section else tracker_name()
+        if not dry_run:
+            _keep_what_was_seen(section, told=False)
         quiet = "" if tracker_broke else _quiet_because(local_date, record_code, tracker_problem or f"nothing new in {name}")
         if quiet and _may_post_a_note(policy):
             return _quiet_brief(
@@ -232,11 +237,22 @@ def _brief_with_tracker(
         ),
         local_date=local_date, db_path=db_path, publisher=publisher, policy=policy,
     )
+    _keep_what_was_seen(section, told=proposal_id is not None)
     return ChannelBriefResult(
         **base, status=PROPOSED_FROM_RECORD, detail=f"built from {made_from}", message=message, facts=facts, delivery_status=status,
         delivery_detail=detail, proposal_id=proposal_id,
         batches=(_propose_batches(Path(facts.sources["record"]), db_path, config.channel_id) if batches else "off") if facts else "",
     )
+
+
+def _keep_what_was_seen(section: TrackerSection | None, *, told: bool) -> None:
+    """The tickets this summary compared, kept for the next one, and only where no change is lost by it: they were proposed, or there were none."""
+    if section is None or section.keep is None or not (told or not section.has_news):
+        return
+    try:
+        section.keep()
+    except OSError as exc:  # the summary is made: not keeping the copy only means the next one compares with its own morning
+        logger.warning("evening_seen_not_kept error=%s: %s", type(exc).__name__, exc)
 
 
 def _may_post_a_note(policy: ApprovalPolicy | None) -> bool:
@@ -309,7 +325,7 @@ def run_channel_batches_job(
     if found is None or found[1] != local_day:
         return ChannelBriefResult(
             **base, status=NO_DATA, detail=f"nothing proposed: P1 has no record for {channel_name} on {local_day} yet",
-            skip_reason=f"nothing to report: there is no work summary for {local_day}",
+            skip_reason=f"nothing to report: there is no work summary for {local_day}", record_code=RECORD_NOT_WRITTEN_YET,
         )
     done = _propose_batches(found[0], db_path, config.channel_id, read_only_too=True)
     return ChannelBriefResult(**base, status=BATCHES_PROPOSED, detail=f"read P1's record for {local_day}", batches=done)
