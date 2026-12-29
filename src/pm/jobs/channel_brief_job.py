@@ -38,7 +38,7 @@ from pm.channel.summarizer import (
     follows,
     shared_with_another_project,
 )
-from pm.channelbrief.closed_risks import with_closed_risks
+from pm.channelbrief.closed_risks import closed_block
 from pm.channelbrief.commits import commit_lines, repos_for
 from pm.channelbrief.facts import (
     MORNING,
@@ -192,7 +192,7 @@ def _brief_with_tracker(
     kind = base["kind"]
     try:
         if kind == MORNING:
-            section = with_closed_risks(tracker_section(moment, config.timezone, db_path=db_path), db_path, config.channel_id, local_date)
+            section = tracker_section(moment, config.timezone, db_path=db_path)
         else:
             section = tracker_changes_section(
                 moment, config.timezone, since=config.morning_brief_time, db_path=db_path, channel_id=config.channel_id,
@@ -207,7 +207,9 @@ def _brief_with_tracker(
         logger.warning("channel_brief_tracker_part_failed error=%s: %s", type(exc).__name__, exc)
 
     commits = _own_commits(config, base, local_date, db_path) if facts is None and follows() else ()
-    if facts is None and not commits and (section is None or not section.has_news):
+    # said whether or not there is a tracker part: a closed risk is news even while no sprint is running
+    closed = closed_block(db_path, config.channel_id, local_date) if kind == MORNING else ""
+    if facts is None and not commits and not closed and (section is None or not section.has_news):
         why = "; ".join(filter(None, (tracker_problem or "nothing changed in the tracker", record_problem)))
         name = section.tracker_name if section else tracker_name()
         if not dry_run:
@@ -225,9 +227,9 @@ def _brief_with_tracker(
     message = render_with_tracker(
         kind, section.tracker_name if section else tracker_name(), local_date, tracker_content=section.content if section else None,
         tracker_missing=tracker_problem, facts=facts, chat_missing=record_problem, label=label, chat=chat,
-        commits=commits,
+        commits=commits, closed=closed,
     )
-    made_from = " and ".join(filter(None, (section and section.tracker_name, facts and f"P1's record for {facts.record_date}")))
+    made_from = " and ".join(filter(None, (section and section.tracker_name, facts and f"P1's record for {facts.record_date}"))) or "the risk log"
     if dry_run:
         return ChannelBriefResult(**base, status=PROPOSED_FROM_RECORD, detail=f"dry run: nothing proposed (from {made_from})", message=message, facts=facts)
     status, detail, proposal_id = propose_for_approval(

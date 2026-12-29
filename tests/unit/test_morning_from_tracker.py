@@ -20,6 +20,7 @@ from test_channel_brief import (
     outcomes,
     p1,
 )
+from test_closed_risks import close, posted
 
 from pm.adapters.risk_log import Risk
 from pm.approval import service
@@ -195,6 +196,17 @@ def test_with_neither_part_nothing_is_proposed(seeded_db_path, outcomes, p1):
     result = run(seeded_db_path, outcomes, p1, moment=BETWEEN_SPRINTS)
 
     assert result.status == job.NO_DATA and "no sprint is running" in result.detail and result.proposal_id is None
+
+
+def test_a_closed_risk_is_said_even_while_no_sprint_is_running_and_nothing_else_happened(seeded_db_path, outcomes, p1):
+    posted(seeded_db_path, "2026-09-15", channel=make_config().channel_id)
+    close(seeded_db_path)
+
+    result = run(seeded_db_path, outcomes, p1, moment=BETWEEN_SPRINTS)
+
+    assert result.proposal_id is not None
+    assert "no sprint is running on 2031-01-01" in result.message
+    assert "## Closed since the last brief (1)\n- RISK-001: " in result.message
 
 
 def test_a_second_p2s_brief_has_both_parts_carries_the_label_and_proposes_nothing_from_the_chat(seeded_db_path, outcomes, p1):

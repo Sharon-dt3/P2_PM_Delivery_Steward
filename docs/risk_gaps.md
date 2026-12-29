@@ -34,8 +34,9 @@ nothing written to the tracker.
 not its item was ever blocked, and also one with no item. WHO must be in `PM_APPROVER_IDS`. Only the log is written, and the audit records who and why.
 DEB's **What changed** page runs this command from its **Close** button.
 
-The next morning brief lists it under **Closed since the last brief**, once: the entry was under **Open risks** in the channel's last brief and the log
-no longer shows it open. That holds however it was closed (this command, an approved proposal, a hand edit).
+The next morning brief lists it under **Closed since the last brief**, once, also while no sprint is running. This command and an approved closing
+proposal are read from the audit, so the entry is listed even if the last brief did not show it. A hand edit of the log leaves no record there, so it
+is listed only when the entry was under **Open risks** in the channel's last brief.
 
 ## Editing the risk log by hand
 
