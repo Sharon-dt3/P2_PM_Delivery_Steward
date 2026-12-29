@@ -28,6 +28,19 @@ class RiskClose:
     entry: Risk  # as it will be written
 
 
+def plan_manual_close(risk_id: str, *, risk_log: RiskLogStore) -> Risk:
+    """The entry as written when a person closes it themselves, whatever its ticket's state: it must be there and still open."""
+    try:
+        entry = risk_log.get_risk(risk_id)
+    except RiskNotFoundError:
+        raise RiskCloseRefused(f"{risk_id} is not in the risk log") from None
+    except RiskLogDataError as exc:
+        raise RiskCloseRefused(f"the risk log cannot be read: {exc}") from exc
+    if entry.status != "open":
+        raise RiskCloseRefused(f"{risk_id} is already {entry.status}")
+    return entry.model_copy(update={"status": CLOSED})
+
+
 def plan_close(proposal: Proposal, *, risk_log: RiskLogStore, tracker: Tracker) -> RiskClose:
     """What approving this proposal writes, without writing it. Raises RiskCloseRefused when it should not be written."""
     if proposal.type not in RISK_CLOSE_TYPES:

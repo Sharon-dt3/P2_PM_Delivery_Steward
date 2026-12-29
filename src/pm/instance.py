@@ -68,7 +68,8 @@ _WHAT_IT_DOES = {
     "PM_COMMITMENT_FOLLOWUP": "0",
     "PM_RISK_AGENT": "",
     "PM_TRACKER_DELTA": "",
-    "PM_AUTO_RECORD_RISKS": "0",  # a new risk-log entry waits for this project's approvers, who are sent a card for it (pm.api.instance_cards)
+    "PM_TRACKER_ONLY_BATCHES": "1",  # with PM_TRACKER_ONLY nothing else proposes from the chat: without this its risks and ticket changes are never read
+    "PM_AUTO_RECORD_RISKS": "1",  # a new risk-log entry is recorded without asking, as the main agents do; ticket changes still wait for a card
 }
 
 

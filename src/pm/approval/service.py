@@ -63,7 +63,7 @@ from pm.mirror.hook import mirrored
 from pm.reporting.morning_brief import _AS_RECORDED
 from pm.risk.closing import RISK_CLOSE_PROPOSAL_TYPE
 from pm.risk.proposals import RISK_PROPOSAL_TYPE
-from pm.risklog.csv_store import CsvRiskLog
+from pm.risklog.csv_store import CsvRiskLog, RiskLogDataError
 from pm.scheduling.config import P1_CHANNEL_CONFIG_DIR
 from pm.scheduling.own_channels import own_channels
 from pm.storage.db import DEFAULT_DB_PATH
@@ -509,6 +509,29 @@ def _execute_direct_message(proposal: Proposal, *, actor: str, publisher, store:
     write_audit(db_path, actor=actor, action="proposal.sent", proposal_id=proposal.id, details={"target": recipient})
     delivery.after_send(proposal, db_path, now)
     return ActionResult(proposal.id, SENT, f"sent to {recipient}")
+
+
+def close_risk(
+    risk_id: str, *, approver_id: str, reason: str | None = None, db_path: str | Path = DEFAULT_DB_PATH, risk_log: RiskLogStore | None = None,
+    policy: ApprovalPolicy | None = None,
+) -> ActionResult:
+    """An approver closes an open entry of the risk log themselves, whether or not its ticket ever was blocked. Only the log is written: nothing is
+    sent and the tracker is not touched. The next morning brief says it closed (pm.channelbrief.closed_risks)."""
+    if not _is_approver(approver_id, policy if policy is not None else load_approval_policy()):
+        return _deny(db_path, approver_id, risk_id, "close", "not an authorised approver")
+    if held := _held_by_kill_switch(risk_id):
+        return held
+    risk_log = risk_log or CsvRiskLog()
+    try:
+        entry = risk_close_apply.plan_manual_close(risk_id, risk_log=risk_log)
+        risk_log.update_risk(risk_id, entry)
+    except (risk_close_apply.RiskCloseRefused, RiskLogDataError) as exc:
+        return ActionResult(risk_id, REFUSED, str(exc))
+    runtime = risk_apply.refresh_runtime_copy(risk_log, db_path)
+    lead = risk_apply.sync_lead_store(db_path)
+    write_audit(db_path, actor=approver_id.strip(), action="risk.closed", proposal_id=risk_id, entity_type="risk",
+                details={"reason": (reason or "")[:300], "runtime_copy": runtime, "lead_store": lead})
+    return ActionResult(risk_id, APPLIED_OUTCOME, f"closed {risk_id} in the risk log{_lead_note(lead)}")
 
 
 def _execute_risk_write(proposal: Proposal, *, actor: str, store: ProposalStore, db_path, risk_log: RiskLogStore | None) -> ActionResult:

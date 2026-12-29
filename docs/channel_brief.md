@@ -39,7 +39,7 @@ morning, in the running sprint, as counted sections (Shipped, Newly blocked, Mov
 
 | | |
 |---|---|
-| Comparison | the same as the tracker delta (docs/tracker_delta.md), with the morning state rebuilt from the tracker's history |
+| Comparison | every ticket as the channel's last summary saw it (kept in `data/evening_seen/`), against every ticket now, so a removed, new or handed-over ticket and a change made overnight are listed. The first summary, with nothing kept yet, compares with the morning rebuilt from the tracker's history, which cannot show those |
 | Replaces | the separate tracker-changes post: with the switch on it is not scheduled, so there is one evening message. **No model words the changes** |
 | A quiet day | still posted when the chat has a record (the sections say "none recorded"); with no change and no record, nothing is proposed |
 | Approval | the end-of-day rule: auto-approved on a channel where a person has approved a message |

@@ -98,6 +98,10 @@ def plan_writes(proposal: Proposal, *, tracker: Tracker) -> TrackerWrite:
     for item in proposal.payload.get("items", []):
         ref = item["reference"]
         where = {"channel": ref["channel_display_name"], "message_id": ref["message_id"], "kind": item["kind"]}
+        refused = tracker.refusal(item["kind"], item.get("item_id"))
+        if refused:
+            skipped.append({**where, **({"item_id": item["item_id"]} if item.get("item_id") else {}), "reason": refused})
+            continue
         if item["kind"] == "comment":
             item_id = item["item_id"]
             if item_id not in ids:

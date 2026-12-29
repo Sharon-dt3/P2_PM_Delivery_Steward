@@ -74,29 +74,42 @@ def evening_wait() -> timedelta | None:
     return timedelta(minutes=minutes) if minutes else None
 
 
-@functools.wraps(run_channel_brief_job)
-def run_evening_brief(*args, wait: timedelta | None = None, every: float = EVENING_ASK_EVERY_SECONDS, sleep=_STOPPING.wait, clock=_time.monotonic, **kwargs):
-    """The evening brief as the scheduler fires it. P1 writes the day's record after its digest, which can be later than the brief's own time. Fired by the
-    clock, the brief proposes nothing while that record is still to come, with or without tracker news, and asks again every few minutes. When `wait` has
-    passed it goes out with what there is, saying the chat is missing. It is the same job throughout, so the catch-up ledger sees one run. A run made for a
-    given moment (a catch-up, a full cycle, a hand run) never waits: P1's record for a day that is over will not change by waiting."""
-    def make(**more):
-        with _SENDING:
-            return run_channel_brief_job(*args, **kwargs, **more)
-
+def _asking_until_recorded(make, *, moment, wait: timedelta | None, every: float, sleep, clock):
+    """Run a job that reads P1's record for today. P1 writes it after its digest, which can be later than the job's own time, so `make(holding)` is asked
+    again every `every` seconds while the record is still to come; once the wait has passed it is asked a last time with `holding` False. A run made for a
+    given moment (a catch-up, a full cycle, a hand run) is made once, with `holding` None: a record for a day that is over will not change by waiting."""
     limit = evening_wait() if wait is None else wait
-    if kwargs.get("moment") is not None or not limit:
-        return make()
+    if moment is not None or not limit:
+        return make(None)
     deadline = clock() + limit.total_seconds()
     holding = True
-    result = make(hold_for_record=holding)
+    result = make(holding)
     while holding and _is_waiting_for_record(result):
         logger.info("%s: P1's record for the day is not written yet; asking again in %s seconds", result.channel_name, every)
         if sleep(every):  # the scheduler is closing
-            return replace(result, not_done_reason="stopped while waiting for the day's work summary; the next start makes this brief up")
+            return replace(result, not_done_reason="stopped while waiting for the day's work summary; the next start makes this up")
         holding = clock() < deadline
-        result = make(hold_for_record=holding)
+        result = make(holding)
     return result
+
+
+@functools.wraps(run_channel_brief_job)
+def run_evening_brief(*args, wait: timedelta | None = None, every: float = EVENING_ASK_EVERY_SECONDS, sleep=_STOPPING.wait, clock=_time.monotonic, **kwargs):
+    """The evening brief as the scheduler fires it. While P1's record is still to come the brief proposes nothing, with or without tracker news; when the
+    wait has passed it goes out with what there is, saying the chat is missing. It is the same job throughout, so the catch-up ledger sees one run."""
+    def make(holding):
+        with _SENDING:
+            return run_channel_brief_job(*args, **kwargs, **({} if holding is None else {"hold_for_record": holding}))
+
+    return _asking_until_recorded(make, moment=kwargs.get("moment"), wait=wait, every=every, sleep=sleep, clock=clock)
+
+
+@functools.wraps(run_channel_batches_job)
+def run_channel_batches(*args, wait: timedelta | None = None, every: float = EVENING_ASK_EVERY_SECONDS, sleep=_STOPPING.wait, clock=_time.monotonic, **kwargs):
+    """The batches job as the scheduler fires it: it waits for the day's record as the evening brief does, so a late summary's chat is not lost."""
+    return _asking_until_recorded(
+        lambda _holding: run_channel_batches_job(*args, **kwargs), moment=kwargs.get("moment"), wait=wait, every=every, sleep=sleep, clock=clock,
+    )
 
 
 def send_early(entries, sent: set, *, now: datetime, **job_options) -> None:
@@ -220,7 +233,7 @@ def add_brief_jobs(scheduler, entries, kind: str, **job_options) -> None:
 
 def add_batch_jobs(scheduler, entries, *, db_path: str | Path = DEFAULT_DB_PATH) -> None:
     """For a --tracker-only scheduler that is to propose the tracker and risk batches from the chat (PM_TRACKER_ONLY_BATCHES=1): one job a day for each
-    channel, when the evening brief would run, after P1 has written the day's record. It posts nothing."""
+    channel, when the evening brief would run, or as soon after as P1 has written the day's record. It posts nothing."""
 
     def to_spec(entry: tuple[ProjectScheduleConfig, str]) -> ScheduleSpec:
         config, _name = entry
@@ -230,6 +243,6 @@ def add_batch_jobs(scheduler, entries, *, db_path: str | Path = DEFAULT_DB_PATH)
         )
 
     add_scheduled_jobs(
-        scheduler, entries, to_spec=to_spec, job_fn=run_channel_batches_job,
+        scheduler, entries, to_spec=to_spec, job_fn=run_channel_batches,
         job_kwargs=lambda entry: {"config": entry[0], "channel_name": entry[1], "db_path": db_path},
     )

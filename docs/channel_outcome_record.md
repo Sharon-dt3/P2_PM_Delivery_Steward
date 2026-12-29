@@ -32,10 +32,13 @@ uv run python scripts/consume_outcome.py --channel-id 19:...@thread.tacv2 --date
 |---|---|---|
 | a line naming a tracker item that exists (PM-014) | a comment on that item, tagged `from-channel` | blockers only: a risk entry, unless the item already has an open one |
 | a blocker naming no item | a new item (status blocked, nobody assigned, the sprint that covers the day) | a risk entry with no item |
-| a line naming an item the tracker does not have | skipped, with the reason (never guessed at) | skipped, with the reason |
+| a line naming an item the tracker does not have | skipped, with the reason (never guessed at) | blockers only: a risk entry with no item (skipped where several projects share the channel) |
 | an update, decision or question naming no item | skipped: names no tracker item | n/a |
 
 P1 splits a long message into several lines; the lines of one message in one section are one item, since the reference is the message.
+A blocker line naming only items the tracker does not have stays apart, so that a wrong number cannot take the message's other blockers with it.
+An item is recognised in any letter case and with any hyphen or en dash (`pm-014`, `PM–014`), when the tracker's projects are known; the dash is
+still needed (`pm014` and `PM 014` name nothing).
 Owners are never guessed (the suggested owner is the tracker's assignee, or nobody), and no severity is invented (the lead sets it).
 
 Every item carries `reference`: the channel (id and name), the day, the message id, the section, P1's verbatim quote, and

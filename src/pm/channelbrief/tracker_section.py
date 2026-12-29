@@ -20,6 +20,7 @@ then also whatever is blocked, under way or just finished, and the morning brief
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time
 from pathlib import Path
@@ -28,6 +29,7 @@ from zoneinfo import ZoneInfo
 from pm.adapters.risk_log import RiskLogMock
 from pm.adapters.tracker_factory import get_tracker, tracker_kind
 from pm.channelbrief.by_project import in_view, render_by_project, spans_projects
+from pm.channelbrief.last_seen import LastSeen, Seen
 from pm.channelbrief.tracker_render import (
     Ticket,
     change_evidence_lines,
@@ -40,7 +42,8 @@ from pm.reporting.end_of_day_facts import compute_end_of_day_facts
 from pm.reporting.facts import compute_morning_brief_facts
 from pm.seed.build import CHANNEL_ID
 from pm.state.diff import compute_delta
-from pm.state.snapshot import NotRead, ProjectSnapshot, build_snapshot
+from pm.state.moments import parse_moment
+from pm.state.snapshot import UNMAPPED, NotRead, ProjectSnapshot, build_snapshot
 from pm.storage.db import DEFAULT_DB_PATH
 
 ENV_ENABLED = "PM_MORNING_FROM_TRACKER"
@@ -61,6 +64,7 @@ class TrackerSection:
     lines: list[dict]  # what each line rests on, for the proposal's evidence
     item_ids: tuple[str, ...]
     has_news: bool = True  # False for an evening on which nothing in the work changed
+    keep: Callable[[], None] | None = None  # keeps the tickets this summary saw, for the next one to compare with
 
 
 def tracker_name() -> str:
@@ -177,34 +181,68 @@ def tracker_section(moment: datetime, timezone_name: str, *, db_path: str | Path
     return _reading(make)
 
 
+def _since_this_morning(evening: ProjectSnapshot, projects: frozenset[str], morning_moment: datetime, timezone_name: str, db_path):
+    """The morning rebuilt from the tracker's own history, and the work in hand then or now."""
+    morning = _snapshot(morning_moment, timezone_name, db_path)
+    # what was in hand this morning counts too: a ticket unblocked and closed today would otherwise drop out of the comparison
+    wanted = {item.id for item in in_hand(evening, projects).items}
+    try:
+        wanted |= {item.id for item in in_hand(morning, projects).items}
+    except NoTrackerBrief:
+        pass  # no sprint was running at this morning's time: the day compares what is in hand now
+    before, after = (
+        snapshot.model_copy(update={"items": [item for item in snapshot.items if item.id in wanted]}) for snapshot in (morning, evening)
+    )
+    return before, after
+
+
+def _since_the_last_summary(seen: Seen, evening: ProjectSnapshot, projects: frozenset[str], name: str):
+    """Every ticket as it was seen then, against every ticket now: the only way to show one that has since gone."""
+    then = evening.model_copy(update={"items": seen.items, "taken_at": seen.at})
+    before, after = (snapshot.model_copy(update={"items": _wanted(snapshot, projects)}) for snapshot in (then, evening))
+    if before.items and not after.items:  # a read that came back empty is a fault, not every ticket removed
+        raise NoTrackerBrief(f"{name} returned no tickets")
+    return before, after
+
+
 def tracker_changes_section(
-    moment: datetime, timezone_name: str, *, since: time, db_path: str | Path = DEFAULT_DB_PATH,
+    moment: datetime, timezone_name: str, *, since: time, db_path: str | Path = DEFAULT_DB_PATH, channel_id: str | None = None,
 ) -> TrackerSection:
-    """What changed in the work in hand since `since` that day (the channel's morning), for an end-of-day summary. The morning state is rebuilt from the
-    tracker's own history. Raises NoTrackerBrief like tracker_section."""
+    """What changed in the work since the channel's last end-of-day summary, as it was seen then (pm.channelbrief.last_seen). The first time, or with
+    no channel named, it is what changed in the work in hand since `since` that day (the channel's morning), rebuilt from the tracker's own history.
+    Raises NoTrackerBrief like tracker_section."""
     def make(name: str) -> TrackerSection:
         projects = configured_projects()
         zone = ZoneInfo(timezone_name)
-        morning_moment = datetime.combine(moment.astimezone(zone).date(), since, tzinfo=zone)
+        day = moment.astimezone(zone).date()
         evening = _snapshot(moment, timezone_name, db_path)
-        morning = _snapshot(morning_moment, timezone_name, db_path)
-        now_in_hand = in_hand(evening, projects)
-        # what was in hand this morning counts too: a ticket unblocked and closed today would otherwise drop out of the comparison
-        wanted = {item.id for item in now_in_hand.items}
+        kept = LastSeen(db_path, channel_id, tracker_kind()) if channel_id else None
+        seen = kept.before(day.isoformat()) if kept else None
         try:
-            wanted |= {item.id for item in in_hand(morning, projects).items}
+            now_in_hand = in_hand(evening, projects)
         except NoTrackerBrief:
-            pass  # no sprint was running at this morning's time: the day compares what is in hand now
-        before, after = (
-            snapshot.model_copy(update={"items": [item for item in snapshot.items if item.id in wanted]}) for snapshot in (morning, evening)
-        )
+            if seen is None:
+                raise
+            now_in_hand = evening.model_copy(update={"items": [], "sprints": []})  # nothing in hand, but something may still have gone
+        if seen is None:
+            morning_moment = datetime.combine(day, since, tzinfo=zone)
+            before, after = _since_this_morning(evening, projects, morning_moment, timezone_name, db_path)
+            since_words = since.strftime("%H:%M")
+        else:
+            before, after = _since_the_last_summary(seen, evening, projects, name)
+            since_words = f"the last summary ({parse_moment(seen.at).astimezone(zone):%d %b %H:%M})"
         delta = compute_delta(before, after, get_tracker(db_path=db_path))
-        facts = compute_end_of_day_facts(delta, before, after, morning_source="reconstructed")
-        sprint = compute_morning_brief_facts(now_in_hand).sprint
+        facts = compute_end_of_day_facts(delta, before, after, morning_source="reconstructed" if seen is None else "stored")
+        if seen is not None:  # "other open items" means the work in hand, not every ticket that was compared
+            changed = set(facts.changed_ids)
+            unchanged = sum(1 for item in now_in_hand.items if item.status not in ("done", UNMAPPED) and item.id not in changed)
+            facts = facts.model_copy(update={"unchanged_open_count": unchanged})
+        sprint = compute_morning_brief_facts(now_in_hand).sprint if now_in_hand.items else None
         scope = "Across all projects." if spans_projects(_wanted(evening, projects)) else None
+        keep = None if kept is None else lambda: kept.keep(day.isoformat(), moment.isoformat(), evening.items)
         return TrackerSection(
-            name, render_tracker_changes(facts, sprint, name, since=since.strftime("%H:%M"), scope=scope), change_evidence_lines(facts),
-            tuple(facts.changed_ids), has_news=bool(facts.changed_ids),
+            name, render_tracker_changes(facts, sprint, name, since=since_words, scope=scope), change_evidence_lines(facts),
+            tuple(facts.changed_ids), has_news=bool(facts.changed_ids), keep=keep,
         )
 
     return _reading(make)

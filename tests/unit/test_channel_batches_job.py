@@ -7,7 +7,7 @@ routine the briefs use, and does nothing on a day without a record or a day the 
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -16,7 +16,7 @@ from spine.approval.proposals import PENDING, ProposalStore
 
 from pm.channel.record import record_file
 from pm.jobs import channel_brief_job as job
-from pm.scheduling.channel_briefs import add_batch_jobs
+from pm.scheduling.channel_briefs import add_batch_jobs, run_channel_batches
 from pm.scheduling.config import default_project_schedule_config
 
 CHANNEL = "19:proj-gamma@thread.tacv2"
@@ -119,3 +119,76 @@ def test_the_batches_job_proposes_a_read_only_trackers_changes_too(monkeypatch, 
     job._propose_batches(tmp_path / "record.json", tmp_path / "pm.db", "c")
 
     assert seen == [True, False]
+
+
+# --- a summary that is saved after the job's own time (2026-12-29) ----------------------------------------------------------------------
+
+
+class Clock:
+    """Time that passes only when the job sleeps; `then` runs at each sleep."""
+
+    def __init__(self, then=lambda slept: False):
+        self.now, self.slept, self.then = 0.0, 0, then
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.slept += 1
+        return self.then(self.slept)
+
+
+def fire(config, db, directory, clock, **more):
+    return run_channel_batches(config, "Project Gamma", db_path=db, outcomes_dir=directory, sleep=clock.sleep, clock=clock, **more)
+
+
+@pytest.fixture()
+def today(monkeypatch):
+    """A scheduled run is made for now; the job's clock is set to the record's day."""
+
+    class Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return MOMENT.astimezone(tz)
+
+    monkeypatch.setattr(job, "datetime", Fixed)
+
+
+def test_the_batches_job_waits_for_a_summary_saved_after_its_time(seeded_db_path, tmp_path, config, today):
+    def saved_on_the_third_wait(slept):
+        if slept == 3:
+            write_record(tmp_path)
+        return False
+
+    clock = Clock(saved_on_the_third_wait)
+
+    result = fire(config, seeded_db_path, tmp_path, clock, wait=timedelta(minutes=60))
+
+    assert result.status == job.BATCHES_PROPOSED and clock.slept == 3
+    assert types(seeded_db_path) == ["channel_risk_entries", "channel_tracker_changes"]
+
+
+def test_it_gives_up_when_no_summary_comes(seeded_db_path, tmp_path, config, today):
+    clock = Clock()
+
+    result = fire(config, seeded_db_path, tmp_path, clock, wait=timedelta(minutes=5))
+
+    assert result.status == job.NO_DATA and clock.slept == 5
+    assert types(seeded_db_path) == []
+
+
+def test_it_stops_waiting_when_the_scheduler_is_closing_and_says_it_is_not_done(seeded_db_path, tmp_path, config, today):
+    clock = Clock(lambda slept: True)
+
+    result = fire(config, seeded_db_path, tmp_path, clock, wait=timedelta(minutes=60))
+
+    assert clock.slept == 1 and result.not_done_reason
+
+
+def test_a_run_made_for_a_past_moment_does_not_wait(seeded_db_path, tmp_path, config):
+    clock = Clock()
+
+    result = fire(config, seeded_db_path, tmp_path, clock, moment=MOMENT, wait=timedelta(minutes=60))
+
+    assert result.status == job.NO_DATA and clock.slept == 0

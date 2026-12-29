@@ -34,6 +34,8 @@ ends as `no_data` (`record_not_written_yet`). Before this, nothing tried again u
 for up to `PM_EVENING_WAIT_MINUTES` (default 60; `0` turns it off), and makes the brief as soon as the record is there. It is the same job, so the run is recorded once, at the
 moment it was scheduled for.
 
+The job that proposes risks and ticket changes from the chat in a tracker-only agent (`PM_TRACKER_ONLY_BATCHES=1`) waits for the record in the same way.
+
 It waits only in that case: not for a record that is missing for another reason (none at all, or one P1 did not clear to pass on), and never when the run is made for a given
 moment (a catch-up at start, a full cycle, a hand run), because the record of a day that is over will not change by waiting. When the scheduler is stopped the wait ends at once
 and the next start makes the brief up as before. Morning briefs do not wait (they read yesterday's record). A brief with the tracker's part (`--tracker-evening`) does not wait

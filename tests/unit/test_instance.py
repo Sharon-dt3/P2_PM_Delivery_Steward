@@ -208,11 +208,22 @@ def test_a_brief_leaves_the_chat_out_when_told_to(seeded_db_path, monkeypatch, s
     assert "From the sample tracker" in result.message
 
 
-def test_an_instance_asks_its_approvers_before_recording_a_risk_even_when_the_main_agent_does_not(folder):
+def test_an_instance_reads_its_chat_and_records_risks_itself_even_when_the_main_settings_say_neither(folder):
     main = folder.parents[1] / "main.env"
-    main.write_text(main.read_text() + "PM_AUTO_RECORD_RISKS=1\n")
-    environ = {"PM_AUTO_RECORD_RISKS": "1"}
+    main.write_text(main.read_text() + "PM_AUTO_RECORD_RISKS=0\n")
+    environ = {"PM_AUTO_RECORD_RISKS": "0"}
 
     enter(folder, environ, main_settings=main)
+
+    assert environ["PM_TRACKER_ONLY"] == "1" and environ["PM_TRACKER_ONLY_BATCHES"] == "1"  # the second is what reads the chat under the first
+    assert environ["PM_AUTO_RECORD_RISKS"] == "1"
+
+
+def test_a_project_can_still_be_set_to_ask_before_recording_a_risk(folder):
+    settings = folder / ".env"
+    settings.write_text(settings.read_text() + "PM_AUTO_RECORD_RISKS=0\n")
+    environ: dict[str, str] = {}
+
+    enter(folder, environ, main_settings=folder.parents[1] / "main.env")
 
     assert environ["PM_AUTO_RECORD_RISKS"] == "0"

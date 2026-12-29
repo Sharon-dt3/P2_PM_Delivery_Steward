@@ -14,6 +14,8 @@ data/risk_log_jira.csv
 data/backups/
 # Commit-only copies of GitHub repositories, fetched for the channel briefs
 data/commit_history/
+# the tickets each end-of-day summary saw, for the next one to compare with
+data/evening_seen/
 /outcomes/
 .env
 
