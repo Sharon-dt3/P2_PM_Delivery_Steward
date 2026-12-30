@@ -2,8 +2,8 @@
 
 The draft proposal (`weekly_status_report`) stays: a person reads it and saves or rejects it, and nothing sends it. Each channel the job is given also gets the
 same report as a message (`weekly_report_publish`), one per channel per week, through the routine the briefs use. So the rules are the briefs' rules: auto-approve
-posts it when a person has approved one for the channel before and grounding dropped nothing; the kill switch and the allowlist hold it; a late run is put up for
-a person and never posts itself.
+posts it when a person has approved one for the channel before and grounding dropped nothing; the kill switch and the allowlist hold it; a late run is decided the
+same way.
 """
 
 from __future__ import annotations
@@ -254,10 +254,8 @@ def test_the_scheduler_hands_the_channels_to_the_weekly_job(monkeypatch):
     assert seen["fn"] is weekly.run_weekly_report_scheduled and seen["kwargs"]["channels"] == CHANNELS
 
 
-def test_a_weekly_report_made_up_late_is_put_up_for_a_person_and_never_posts_itself():
-    held = catch_up.hold(weekly.run_weekly_report_scheduled)
-
-    assert held is not None and held["policy"].auto_approve is False
+def test_a_weekly_report_made_up_late_posts_under_the_same_rules_as_one_on_time():
+    assert catch_up.hold(weekly.run_weekly_report_scheduled) == {}
 
 
 def test_the_scheduled_run_posts_through_the_job(seeded_db_path, tmp_path):

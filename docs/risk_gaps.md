@@ -10,7 +10,7 @@ Once a day, propose a risk-log entry for each blocker that has none and has been
 | A quiet day | Nothing new makes nothing: no card, no model call. |
 | Threshold | `config/risk_promotion.yaml` (2 days), or `PM_RISK_PROMOTION_THRESHOLD_DAYS`. A blocker is proposed once it is OLDER than the threshold. |
 | Memory | A blocker a person rejected is not proposed again unless its material facts changed. One still awaiting a decision is not piled on. |
-| Catch-up | A missed run is made up at the next scheduler start; it only proposes, so a late run needs no hold. |
+| Catch-up | A missed run is made up at the next scheduler start; a late run is decided like one on time. |
 
 ## Closing an entry whose item is no longer blocked
 

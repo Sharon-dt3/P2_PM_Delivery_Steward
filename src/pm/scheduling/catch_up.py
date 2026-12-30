@@ -5,13 +5,12 @@ What P2 decides, because it is the only part that knows what its jobs do:
   what counts as done   A morning brief that was generated, an end-of-day summary that was summarised, a channel brief that was proposed from P1's record, a weekly
                         report that was made. A job that returned having had nothing to work from (an evening brief before P1 wrote its record, an end-of-day summary
                         whose model failed, a weekly report that could not be made) is not done: it is tried again at the next start.
-  how a late run is held   A run more than six hours late is proposed for a person to approve and is never approved by the system, whatever PM_AUTO_APPROVE says:
-                        a Friday evening summary posted on its own on Saturday would be news about a day that is over. The weekly report is held the same way: it is posted to the channels like a brief, so a late one is put up for a person.
+  how a late run posts     Like one on time: no run waits for a person because it is late (decided 30 Dec 2026). It is approved under the same rules as any other,
+                        and it says the day it was made for.
   how far back          PM_CATCH_UP_HOURS (default 72, so a stop on Friday afternoon is made up on Monday morning); 0 turns catch-up off. Only the latest missed run of
                         each job is made up.
   while it runs         every PM_CATCH_UP_TICK_MINUTES (default 10; 0 off) a running scheduler looks again and makes up what it was not awake to run: the machine slept through
-                        a fire time and woke with this process still alive, so there is no start to make it up at. The same rules apply, so a run more than six hours late waits for a
-                        person; a fire time is tried at most three times and never while a run of it is under way.
+                        a fire time and woke with this process still alive, so there is no start to make it up at. The same rules apply; a fire time is tried at most three times and never while a run of it is under way.
 
 The ledger is a table in the same database the jobs write to, so a scratch database (--db /tmp/x.db) is a scratch ledger.
 """
@@ -21,18 +20,18 @@ from __future__ import annotations
 import inspect
 import logging
 import os
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from spine.scheduling.catchup import DEFAULT_GRACE, CatchUp, CatchUpItem, RunLedger
 
 from pm.approval.proposals import FAILED_DELIVERY
-from pm.approval.service import load_approval_policy
 from pm.jobs import (
     channel_brief_job,
     end_of_day_job,
     morning_brief_job,
+    risk_agent_job,
     risk_gap_job,
     tracker_delta_job,
 )
@@ -106,12 +105,10 @@ def succeeded(job_id: str, result: object) -> bool:
 
 
 def hold(func) -> dict | None:
-    """The keyword arguments that keep a late run from posting itself: the approval policy with auto-approve off, so a weekly report made up late is put up for a
-    person and not posted. {} for a job that only proposes. None for a job that takes no policy, which is therefore not made up when late."""
-    if func is risk_gap_job.run_risk_gap_job:  # it only proposes
+    """What a late run is called with besides its moment: nothing, so it posts under the same rules as a run on time. None for a job that takes no
+    policy and is not one of the risk checks (which post nothing), which is therefore not made up when late."""
+    if func in (risk_gap_job.run_risk_gap_job, risk_agent_job.run_risk_agent_job) or "policy" in inspect.signature(func).parameters:
         return {}
-    if "policy" in inspect.signature(func).parameters:
-        return {"policy": replace(load_approval_policy(), auto_approve=False)}
     return None
 
 
