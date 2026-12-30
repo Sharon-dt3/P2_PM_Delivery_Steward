@@ -4,7 +4,7 @@ Opt-in (PM_WEEKLY_REPORT=1, or --weekly-report on the scheduler), so a scheduler
 `PM_WEEKLY_REPORT_AT` (default "Fri 18:00", read in `PM_WEEKLY_REPORT_TZ`, default Asia/Colombo: 15 minutes after P1's Friday weekly digest). The draft
 proposal is never sent: its card in Teams can only be saved or rejected. Each channel the briefs go to (the `entries` the scheduler was given) also gets the
 report as a message, through the same gate as a brief: it posts by itself under auto-approve when nothing is held back, and waits for a person otherwise. A
-late run (made up after a missed start) never posts itself: see pm.scheduling.catch_up.hold.
+late run (made up after a missed start) is decided the same way.
 
 The job never raises into the scheduler. If the model that writes the narrative is unavailable the report is made without it, and that is logged; if the
 report cannot be made at all the reason is logged and nothing is proposed.

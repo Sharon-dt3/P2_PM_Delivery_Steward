@@ -91,7 +91,7 @@ def test_nothing_is_posted_when_the_tracker_could_not_be_read(seeded_db_path, ou
 
 @pytest.mark.parametrize("policy", [service.ApprovalPolicy(), None])
 def test_nobody_is_asked_to_approve_an_empty_note(seeded_db_path, outcomes, p1, policy):
-    result = run(seeded_db_path, outcomes, p1, policy=policy)  # a made-up late run holds its post, and so does auto-approve off
+    result = run(seeded_db_path, outcomes, p1, policy=policy)  # auto-approve off, whether the policy is given or read
 
     assert result.status == job.NO_DATA and result.skip_reason.startswith("nothing to report") and proposals(seeded_db_path) == []
 

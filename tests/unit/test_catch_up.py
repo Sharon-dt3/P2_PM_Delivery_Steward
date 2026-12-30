@@ -28,7 +28,7 @@ from p1.adapters.teams_publisher_mock import LogPublisher
 from spine.approval.proposals import PENDING, ProposalStore
 from spine.scheduling.catchup import CatchUp, RunLedger, latest_fire
 
-from pm.jobs import channel_brief_job, end_of_day_job, morning_brief_job
+from pm.jobs import channel_brief_job, end_of_day_job, morning_brief_job, risk_agent_job
 from pm.scheduling import catch_up as p2
 from pm.scheduling import weekly_report as weekly
 from pm.scheduling.config import default_project_schedule_config
@@ -273,19 +273,16 @@ def test_a_weekly_report_that_could_not_be_made_is_not_done():
     assert p2.succeeded(weekly.JOB_ID, None) is False and p2.succeeded(weekly.JOB_ID, object()) is True
 
 
-def test_a_late_run_is_held_even_when_auto_approve_is_on(monkeypatch):
-    monkeypatch.setenv("PM_AUTO_APPROVE", "1")
-    monkeypatch.setenv("PM_APPROVER_IDS", "sharon.silva")
-
-    held = p2.hold(morning_brief_job.run_morning_brief_job)
-
-    assert held["policy"].auto_approve is False and held["policy"].approver_ids == frozenset({"sharon.silva"})
+def test_a_late_run_is_given_nothing_that_would_keep_it_from_posting():
+    assert p2.hold(morning_brief_job.run_morning_brief_job) == {}
+    assert p2.hold(weekly.run_weekly_report_scheduled) == {}
 
 
-def test_the_weekly_report_is_held_like_a_brief_and_a_job_with_no_policy_cannot_be_held(monkeypatch):
-    monkeypatch.setenv("PM_AUTO_APPROVE", "1")  # it posts to the channels, so a late one must not post itself
+def test_the_observe_only_risk_check_is_made_up_when_late_because_it_posts_nothing():
+    assert p2.hold(risk_agent_job.run_risk_agent_job) == {}
 
-    assert p2.hold(weekly.run_weekly_report_scheduled)["policy"].auto_approve is False
+
+def test_a_job_that_takes_no_policy_is_not_made_up_when_late():
     assert p2.hold(job_without_moment) is None
 
 
@@ -304,7 +301,7 @@ def runner():
 @pytest.fixture()
 def auto_approve_is_on(monkeypatch):
     monkeypatch.setenv("PM_AUTO_APPROVE", "1")
-    monkeypatch.setenv("PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN", "0")  # nothing but the hold stands between a late brief and the channel
+    monkeypatch.setenv("PM_AUTO_APPROVE_REQUIRES_FIRST_HUMAN", "0")  # nothing stands between a late brief and the channel
     monkeypatch.setenv("PM_APPROVER_IDS", "sharon.silva")
     monkeypatch.setenv("TEAMS_PUBLISHER_MODE", "mock")
 
@@ -318,7 +315,7 @@ def wait_until(condition, seconds=40):
     return False
 
 
-def test_friday_is_made_up_on_saturday_held_for_a_person_and_recorded(runner, seeded_db_path, tmp_path, auto_approve_is_on):
+def test_friday_is_made_up_on_saturday_posted_and_recorded(runner, seeded_db_path, tmp_path, auto_approve_is_on):
     log = LogPublisher(tmp_path / "log.jsonl")
     RunLedger(seeded_db_path, now=ARMED)  # the scheduler has been watched since Tuesday
     scheduler = build_scheduler([default_project_schedule_config()], runner._ScriptedBoth(), db_path=seeded_db_path, publisher=log)
@@ -335,9 +332,8 @@ def test_friday_is_made_up_on_saturday_held_for_a_person_and_recorded(runner, se
     finally:
         scheduler.shutdown(wait=True)
 
-    store = ProposalStore(seeded_db_path)
-    assert sorted(p.payload["local_date"] for p in store.list_by_status(PENDING)) == ["2026-09-18", "2026-09-18"]  # a brief and a summary, for Friday
-    assert log.read_log() == []  # auto-approve is on, and still nothing was posted: a person has to approve
+    assert ProposalStore(seeded_db_path).list_by_status(PENDING) == []  # nothing is left for a person
+    assert len(log.read_log()) == 2  # a brief and a summary, for Friday, posted on Saturday
 
     again = build_scheduler([default_project_schedule_config()], runner._ScriptedBoth(), db_path=seeded_db_path, publisher=log)
     assert p2.enable(again, seeded_db_path, now=SAT_MORNING).items == []  # and the next start finds nothing missed

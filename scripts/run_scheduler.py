@@ -25,7 +25,7 @@ it is safe. Nothing reaches Teams unless TEAMS_PUBLISHER_MODE=power_automate;
 the default is the log-only publisher. See .env.example.
 
 When the scheduler starts it makes up the latest run each job missed while it was stopped (docs/catch_up.md): the first start only begins watching,
-and a run more than six hours late waits for a person's approval. --no-catch-up turns that off.
+and a late run posts by the same rules as one on time. --no-catch-up turns that off.
 
 --gateway scripted writes the brief from the facts instantly with no model (a
 demo of the plumbing); --gateway llm (default) uses the model set by
@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
                         help="who phrases those proposals: the model set by the environment, or the facts in plain order")
     parser.add_argument("--no-catch-up", action="store_true",
                         help="do not make up the jobs that were due while the scheduler was stopped (default: make up each job's latest missed run, up to "
-                             "PM_CATCH_UP_HOURS back, default 72; one that is more than 6 hours late waits for a person's approval)")
+                             "PM_CATCH_UP_HOURS back, default 72; a late run posts by the same rules as one on time)")
     parser.add_argument("--mode", choices=sorted(MODES),
                         help="log-only (nothing reaches Teams) or live (needs POWER_AUTOMATE_FLOW_URL, or it refuses to start); sets TEAMS_PUBLISHER_MODE for this run and wins over .env "
                              "(default: whatever TEAMS_PUBLISHER_MODE says)")
@@ -414,7 +414,7 @@ def _print_catch_up(report) -> None:
     if report.just_armed:
         print("Catch-up on startup: armed now. From here on, a job missed while this is stopped is made up at the next start.")
     for item in report.items:
-        held = " (late: waits for a person's approval)" if item.late else ""
+        held = " (late)" if item.late else ""
         print(f"Catch-up: making up {item.job_id}, scheduled for {item.scheduled_for.isoformat()}{held}")
     if not report.items and not report.just_armed:
         print("Catch-up on startup: nothing was missed.")
