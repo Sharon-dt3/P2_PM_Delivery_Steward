@@ -41,6 +41,7 @@ from pathlib import Path
 from apscheduler.events import (
     EVENT_JOB_ERROR,
     EVENT_JOB_EXECUTED,
+    EVENT_JOB_MISSED,
     EVENT_JOB_SUBMITTED,
     JobExecutionEvent,
     JobSubmissionEvent,
@@ -108,6 +109,11 @@ class RunLedger:
             conn.execute("INSERT OR REPLACE INTO scheduler_run_starts (job_id, scheduled_for, started_at) VALUES (?, ?, ?)",
                          (job_id, _utc(scheduled_for).isoformat(), _utc(started_at or datetime.now(timezone.utc)).isoformat()))
 
+    def unbegin(self, job_id: str, scheduled_for: datetime) -> None:
+        """Take back the start of a run that never ran."""
+        with self._open() as conn:
+            conn.execute("DELETE FROM scheduler_run_starts WHERE job_id = ? AND scheduled_for = ?", (job_id, _utc(scheduled_for).isoformat()))
+
     def fail(self, job_id: str, scheduled_for: datetime, detail: str, at: datetime | None = None) -> None:
         """Note that a run did not do its work, and why in one short line. It is not a finished run, so the next start makes it up as before."""
         with self._open() as conn:
@@ -169,6 +175,7 @@ class CatchUp:
         self._scheduler.add_listener(self._on_submitted, EVENT_JOB_SUBMITTED)
         self._scheduler.add_listener(self._on_executed, EVENT_JOB_EXECUTED)
         self._scheduler.add_listener(self._on_error, EVENT_JOB_ERROR)
+        self._scheduler.add_listener(self._on_missed, EVENT_JOB_MISSED)
 
     def _stands_for(self, event_job_id: str, scheduled_for: datetime) -> tuple[str, datetime]:
         """The job and fire time a run stands for: a made-up run stands for the fire time it makes up, not for the moment it was handed over."""
@@ -199,6 +206,13 @@ class CatchUp:
                 self._begun.discard(key)
             else:
                 self._ended_first.add(key)
+
+    def _on_missed(self, event: JobExecutionEvent) -> None:
+        """The scheduler handed the run over and then dropped it as too late (the machine slept past it), so it never ran. Left as begun it would look
+        under way for as long as this process lives, and no later look would make it up."""
+        job_id, scheduled_for = self._stands_for(event.job_id, event.scheduled_run_time)
+        self._note_end(job_id, scheduled_for)
+        self._noting(job_id, "missed", lambda: self._ledger.unbegin(job_id, scheduled_for))
 
     def _on_error(self, event: JobExecutionEvent) -> None:
         job_id, scheduled_for = self._stands_for(event.job_id, event.scheduled_run_time)

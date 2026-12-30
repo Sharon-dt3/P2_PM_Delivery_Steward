@@ -13,6 +13,7 @@ import pytest
 from apscheduler.events import (
     EVENT_JOB_ERROR,
     EVENT_JOB_EXECUTED,
+    EVENT_JOB_MISSED,
     EVENT_JOB_SUBMITTED,
     JobExecutionEvent,
     JobSubmissionEvent,
@@ -135,6 +136,35 @@ def test_a_job_that_ended_before_the_news_of_its_start_came_has_no_start_after_i
 
     assert rows(db, "scheduler_run_starts") == []
     assert len(rows(db, "scheduler_runs")) == 1
+
+
+def missed(job_id, scheduled_for):
+    return JobExecutionEvent(EVENT_JOB_MISSED, job_id, "default", scheduled_for)
+
+
+@pytest.mark.parametrize("order", ["handed over first", "dropped first"])
+def test_a_run_dropped_as_too_late_is_not_left_as_started_and_is_made_up_by_the_next_look(db, ledger, order):
+    catch_up = catch_up_for(ledger)
+    events = [(catch_up._on_submitted, submitted("morning", FRIDAY_EIGHT)), (catch_up._on_missed, missed("morning", FRIDAY_EIGHT))]
+    for tell, event in events if order == "handed over first" else reversed(events):
+        tell(event)
+
+    assert rows(db, "scheduler_run_starts") == []
+    assert not catch_up._begun
+
+
+def test_after_a_sleep_the_running_scheduler_makes_up_what_it_dropped(tmp_path):
+    scheduler = BackgroundScheduler()
+    scheduler.add_job(job, trigger=CronTrigger(hour=8, timezone=timezone.utc), id="morning")
+    ledger = RunLedger(tmp_path / "ledger.db", now=datetime(2026, 9, 14, tzinfo=timezone.utc))
+    catch_up = CatchUp(scheduler, ledger, hold=lambda func: {})
+    due = datetime(2026, 9, 18, 8, tzinfo=timezone.utc)
+    catch_up._on_submitted(submitted("morning", due))
+    catch_up._on_missed(missed("morning", due))
+
+    made_up = catch_up.run_missed(due + timedelta(hours=8))
+
+    assert [(item.job_id, item.scheduled_for, item.late) for item in made_up] == [("morning", due, True)]
 
 
 def test_a_failure_before_the_news_of_the_start_is_the_same(db, ledger):

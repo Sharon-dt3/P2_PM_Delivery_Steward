@@ -66,6 +66,9 @@ hours late is proposed for a person and never posted by itself). Three more rule
 The banner says "Catch-up while running: every 10 minutes ...". Found on 11 Dec 2026: both stewards missed their morning briefs and gap detection because the Mac slept, and made them up only
 when they were restarted.
 
+A run APScheduler drops as too late was handed over first, so it has a noted start. The catch-up takes that start back when the scheduler says
+the run was missed; until 30 December 2026 it did not, so such a run looked under way and was made up only after a restart.
+
 ## Switches
 
 - `--no-catch-up` on the scheduler, or `PM_CATCH_UP_HOURS=0`: off, and nothing is written to the database.
