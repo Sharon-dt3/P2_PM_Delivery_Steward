@@ -94,6 +94,11 @@ def _forget(settings: Path, environ: MutableMapping[str, str]) -> None:
             del environ[name]
 
 
+def _project_list(text: str) -> str:
+    """The projects a setting names, never "*"."""
+    return ",".join(p for p in (q.strip() for q in text.split(",")) if p and p != "*")
+
+
 def enter(folder: str | Path, environ: MutableMapping[str, str] | None = None, *, main_settings: Path = _MAIN_SETTINGS) -> Path:
     """Become the instance in `folder`: take its settings into the environment over the main ones, move into the folder and prepare its data."""
     environ = os.environ if environ is None else environ
@@ -113,6 +118,10 @@ def enter(folder: str | Path, environ: MutableMapping[str, str] | None = None, *
     environ.update({**_ITS_OWN, **_WHAT_IT_DOES, ENV_INSTANCE_FOLDER: str(path), **own})
     if "PM_AUTO_SAVE_REPORTS_FOR" not in own:  # the main agent's list names its channels; an instance saves the drafts for its own
         environ["PM_AUTO_SAVE_REPORTS_FOR"] = ",".join(own_channels(environ))
+    if "PM_JIRA_COMMENT_PROJECTS" not in own:  # an approved comment may go on the instance's own project, never on the main agent's list
+        environ["PM_JIRA_COMMENT_PROJECTS"] = _project_list(environ["PM_JIRA_PROJECTS"])
+    if "PM_AZURE_DEVOPS_COMMENT_PROJECTS" not in own:  # the same for Azure DevOps: only a project its own file names
+        environ["PM_AZURE_DEVOPS_COMMENT_PROJECTS"] = _project_list(own.get("AZURE_DEVOPS_PROJECT", ""))
     if environ.get("PM_TRACKER") == "azure_devops":
         try:
             ensure_mapping(path, environ)

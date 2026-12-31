@@ -460,6 +460,10 @@ class JiraTracker(Tracker):
         project = _project_of(item_id or "")
         return None if project in allowed else f"comments are not allowed in Jira project {project}"
 
+    def can_write(self, kind: str, item_id: str | None) -> bool:
+        """Jira is only read, except for a comment in a project the operator named."""
+        return bool(self._s.comment_projects) and self.refusal(kind, item_id) is None
+
     def add_comment(self, item_id: str, body: str, tags: list[str] | None = None) -> ItemComment:
         """Jira keeps no tags on a comment, so they are only handed back. Sent once and never retried: an answer that was lost may still have
         added it, and `list_comments` is how a second try finds that out."""

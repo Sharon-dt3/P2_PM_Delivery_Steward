@@ -1,10 +1,10 @@
-"""Azure DevOps Services as the delivery tracker (PM-04's interface, EN-02). READ-ONLY.
+"""Azure DevOps Services as the delivery tracker (PM-04's interface, EN-02). Read, and comment where the operator allows it.
 
 Same narrow interface as TrackerMock and JiraTracker (pm.adapters.tracker.Tracker): items, one item, comments, transition history, sprints and the roster. Nothing
-past it knows Azure DevOps. It only reads. Every request is a GET, except the two that Azure DevOps only offers as a POST although they only read: a WIQL query
-(`wit/wiql`) and a batch read of work items (`wit/workitemsbatch`). It never creates, edits, moves or comments on anything: create_item(), add_comment() and
-transition() raise TrackerReadOnlyError, so an approved proposal that would write to the tracker is refused with that reason and nothing in Azure DevOps changes.
-It signs in with AZURE_DEVOPS_PAT, the read-only token, and never with the loader's.
+past it knows Azure DevOps. Reading uses GET, except the two that Azure DevOps only offers as a POST although they only read: a WIQL query (`wit/wiql`) and a batch
+read of work items (`wit/workitemsbatch`). The one write is a comment on a work item, and only in the projects named in PM_AZURE_DEVOPS_COMMENT_PROJECTS; with none
+named it writes nothing. It never creates, edits or moves anything: create_item() and transition() raise TrackerReadOnlyError. It signs in with AZURE_DEVOPS_PAT,
+never with the loader's token; writing a comment needs that token to have Work Items (read and write).
 
 STATUS: written against Azure DevOps REST 7.1's documented shapes and tested against a simulated Azure DevOps. scripts/check_azure_devops_tracker.py is the
 read-only check to run against the real one first. The assumptions that could be wrong:
@@ -113,7 +113,13 @@ def parse_ado_time(text: str) -> datetime:
 
 def comment_text(body: Any) -> str:
     """A comment is stored as HTML; this is its plain text."""
-    return html.unescape(re.sub(r"<[^>]+>", "", str(body or ""))).strip()
+    lines = re.sub(r"<br\s*/?>", "\n", str(body or ""))
+    return html.unescape(re.sub(r"<[^>]+>", "", lines)).strip()
+
+
+def comment_html(body: str) -> str:
+    """Plain words as the HTML Azure DevOps stores, so that comment_text() reads back what was written."""
+    return html.escape(body, quote=False).replace("\n", "<br>")
 
 
 def _literal(text: str) -> str:
@@ -502,10 +508,50 @@ class AzureDevOpsTracker(Tracker):
         project, _ = self._parse(item_id)
         return resolve_attributes(self._maps[project], self._raw(item_id), capacity=capacity)
 
-    # ---- writes: not enabled
+    # ---- writes: a comment, in the projects the operator named; nothing else
 
+    def refusal(self, kind: str, item_id: str | None) -> str | None:
+        allowed = self._s.comment_projects
+        if not allowed:
+            return None  # nothing may be written: each write says so itself
+        if kind != "comment":
+            return "only comments can be written to Azure DevOps: a new item is not created from here"
+        project = self._project_of.get((item_id or "").rpartition("-")[0])
+        return None if project in allowed else f"comments are not allowed on {item_id}: its Azure DevOps project is not one that may be written to"
+
+    def can_write(self, kind: str, item_id: str | None) -> bool:
+        """Azure DevOps is only read, except for a comment in a project the operator named."""
+        return bool(self._s.comment_projects) and self.refusal(kind, item_id) is None
+
+    @_reads_azure_devops
     def add_comment(self, item_id: str, body: str, tags: list[str] | None = None) -> ItemComment:
-        raise TrackerReadOnlyError("the Azure DevOps tracker is read-only: this comment was not added to Azure DevOps")
+        """Azure DevOps keeps no tags on a comment, so they are only handed back. Sent once and never retried: an answer that was lost may still
+        have added it, and `list_comments` is how a second try finds that out."""
+        if self._project_of.get(item_id.rpartition("-")[0]) not in self._s.comment_projects:
+            raise TrackerReadOnlyError("the Azure DevOps tracker is read-only: this comment was not added to Azure DevOps")
+        self._one(item_id)  # an item that is not there raises before anything is sent
+        project, number = self._parse(item_id)
+        try:
+            response = self._http.request(
+                "POST", f"{self._in(project)}/wit/workItems/{number}/comments", params={"api-version": COMMENTS_API_VERSION},
+                json={"text": comment_html(body)},
+            )
+        except httpx.TransportError as exc:
+            raise AzureDevOpsError(f"no answer from Azure DevOps ({type(exc).__name__}): check {item_id} for the comment before trying again") from None
+        if response.status_code not in (200, 201):
+            why = ": the token needs Work Items (read and write)" if response.status_code in (203, 401, 403) else ""
+            raise AzureDevOpsError(f"Azure DevOps did not add the comment to {item_id} (HTTP {response.status_code}){why}")
+        made = response.json()
+        author = person_of(made.get("createdBy"))
+        created = made.get("createdDate")
+        return ItemComment(
+            id=int(made.get("id") or made["commentId"]),
+            item_id=item_id,
+            author_id=author[0] if author else None,
+            body=comment_text(made.get("text")) or body,
+            tags=list(tags or []),
+            created_at=(parse_ado_time(created) if created else datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(),
+        )
 
     def create_item(self, payload: TrackerItem) -> TrackerItem:
         raise TrackerReadOnlyError("the Azure DevOps tracker is read-only: this item was not created in Azure DevOps")

@@ -172,6 +172,10 @@ class Tracker(ABC):
         """Why this tracker will not take a write of this kind ("comment" or "create"), said before anything is approved. None: no objection."""
         return None
 
+    def can_write(self, kind: str, item_id: str | None) -> bool:
+        """Whether an approved change of this kind could be carried out."""
+        return self.writable and self.refusal(kind, item_id) is None
+
     @abstractmethod
     def create_item(self, payload: TrackerItem) -> TrackerItem:
         """Raises DuplicateItemError if payload.id already exists."""

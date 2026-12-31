@@ -104,8 +104,8 @@ def test_the_scheduler_gets_one_batches_job_a_day_for_each_channel(seeded_db_pat
     assert [j.id for j in scheduler.get_jobs()] == [f"pm:batches:{CHANNEL}"]
 
 
-def test_the_batches_job_proposes_a_read_only_trackers_changes_too(monkeypatch, tmp_path):
-    """It did before the two copies were one, and the operator asked for it by name (PM_TRACKER_ONLY_BATCHES=1)."""
+def test_the_batches_job_leaves_what_a_read_only_tracker_cannot_take(monkeypatch, tmp_path):
+    """Nobody is asked to approve a change that could only fail, so the job hands the planner the tracker as it is."""
     from pm.jobs import channel_brief_job as job
 
     seen = []
@@ -115,10 +115,9 @@ def test_the_batches_job_proposes_a_read_only_trackers_changes_too(monkeypatch, 
     monkeypatch.setattr(job, "get_tracker", lambda **kwargs: None)
     monkeypatch.setattr(job, "consume", lambda path, given, **kwargs: seen.append(given.writable) or type("Done", (), {"refused": "x"})())
 
-    job._propose_batches(tmp_path / "record.json", tmp_path / "pm.db", "c", read_only_too=True)
     job._propose_batches(tmp_path / "record.json", tmp_path / "pm.db", "c")
 
-    assert seen == [True, False]
+    assert seen == [False]
 
 
 # --- a summary that is saved after the job's own time (2026-12-29) ----------------------------------------------------------------------

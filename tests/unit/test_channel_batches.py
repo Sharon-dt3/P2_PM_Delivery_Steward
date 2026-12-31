@@ -303,6 +303,31 @@ def test_only_an_exact_one_proposes_tracker_batches_for_a_read_only_tracker(worl
     assert result.tracker.proposal_id is None
 
 
+def test_a_read_only_tracker_is_proposed_only_the_changes_it_can_still_take(world):
+    """As Jira is: comments in a named project, and nothing that creates."""
+    view = replace(world.view, writable=False, can_write=lambda kind, item_id: kind == "comment")
+
+    result = consume(world.file(), view, db_path=world.db)
+
+    tracker = ProposalStore(world.db).get(result.tracker.proposal_id)
+    assert tracker.payload["items"] and {i["kind"] for i in tracker.payload["items"]} == {"comment"}
+    skipped = [s for s in result.skipped if s["set"] == "tracker" and "read-only" in s["reason"]]
+    assert len(tracker.payload["items"]) + len(skipped) == 5
+
+
+@pytest.mark.parametrize(("named", "kind", "item", "written"), [
+    ("DEB", "comment", "DEB-1", True),
+    ("DEB", "create", None, False),
+    ("DEB", "comment", "FSP-1", False),
+    ("", "comment", "DEB-1", False),
+])
+def test_jira_can_be_written_only_as_a_comment_in_a_named_project(named, kind, item, written):
+    tracker = JiraTracker.__new__(JiraTracker)
+    tracker._s = type("S", (), {"comment_projects": tuple(filter(None, [named]))})()
+
+    assert tracker.can_write(kind, item) is written
+
+
 def test_the_real_trackers_are_only_read_and_the_local_one_is_written():
     assert (JiraTracker.writable, AzureDevOpsTracker.writable, TrackerMock.writable) == (False, False, True)
 

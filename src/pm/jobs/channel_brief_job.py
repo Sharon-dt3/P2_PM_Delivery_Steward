@@ -317,8 +317,7 @@ def run_channel_batches_job(
     outcomes_dir: Path | None = None,
 ) -> ChannelBriefResult:
     """For a second P2 that makes no channel brief of its own (--tracker-only): propose the tracker and risk batches from the day's record, and post
-    nothing. Run once a day after P1 has written the record. Both sets are proposed, a read-only tracker's too: this job is only there when the operator
-    asked for them (PM_TRACKER_ONLY_BATCHES=1). Reading the same record again proposes nothing new, and a day without a record proposes nothing."""
+    nothing. Run once a day after P1 has written the record. Both sets are proposed; of a read-only tracker's changes, only those it can still take. Reading the same record again proposes nothing new, and a day without a record proposes nothing."""
     local_day = (moment or datetime.now(timezone.utc)).astimezone(ZoneInfo(config.timezone)).date()
     base = {"channel_id": config.channel_id, "channel_name": channel_name, "kind": BATCHES_KIND}
     if not is_working_day(local_day, config):
@@ -329,19 +328,17 @@ def run_channel_batches_job(
             **base, status=NO_DATA, detail=f"nothing proposed: P1 has no record for {channel_name} on {local_day} yet",
             skip_reason=f"nothing to report: there is no work summary for {local_day}", record_code=RECORD_NOT_WRITTEN_YET,
         )
-    done = _propose_batches(found[0], db_path, config.channel_id, read_only_too=True)
+    done = _propose_batches(found[0], db_path, config.channel_id)
     return ChannelBriefResult(**base, status=BATCHES_PROPOSED, detail=f"read P1's record for {local_day}", batches=done)
 
 
-def _propose_batches(record_path: Path, db_path, channel_id: str, *, read_only_too: bool = False) -> str:
+def _propose_batches(record_path: Path, db_path, channel_id: str) -> str:
     """The tracker and risk batches from the same record. Never raises: the brief is already proposed and a failure here must not take the job
     down. Reading the same record again proposes nothing new (pm.channel.batches fingerprints every item)."""
     if os.environ.get(ENV_BATCHES, "1") == "0":
         return "off"
     try:
         view = TrackerView.from_adapters(get_tracker(db_path=db_path), RiskLogMock(db_path=db_path))
-        if read_only_too:
-            view = replace(view, writable=True)
         if shared_with_another_project(channel_id):
             view = replace(view, takes_unnamed=False)
         done = consume(record_path, view, db_path=db_path)
