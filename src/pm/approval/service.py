@@ -46,7 +46,7 @@ from pm.adapters.teams import get_teams_publisher
 from pm.adapters.tracker import Tracker
 from pm.adapters.tracker_factory import get_tracker
 from pm.approval import report_apply, risk_apply, risk_close_apply, tracker_apply
-from pm.approval.audit import AGENT, AUTO_APPROVER, comments_written_by_the_system_since, write_audit
+from pm.approval.audit import AGENT, AUTO_APPROVER, comments_written_by_the_system_since, ids_with_action, write_audit
 from pm.approval.gates import GatePolicy, load_gate_policy, report_hold, risk_hold, tracker_hold
 from pm.approval.proposals import (
     BRIEF_PROPOSAL_TYPE,
@@ -86,6 +86,7 @@ REFUSED = "refused"
 SEND_FAILED = "send_failed"
 HELD = "held"  # auto-approve declined: a person has to decide
 KILL_SWITCH_DETAIL = "the kill switch is pressed: nothing is approved for posting or posted until it is released"
+HELD_BY_SWITCH_ACTION = "proposal.held_by_kill_switch"
 
 
 
@@ -805,6 +806,7 @@ def auto_approve_and_send(
         return _held(proposal_id, "a proposal that changes the risk log or the tracker is never auto-approved; a person has to decide")
 
     if held_by_switch := _held_by_kill_switch(proposal_id):
+        write_audit(db_path, actor=AUTO_APPROVER, action=HELD_BY_SWITCH_ACTION, proposal_id=proposal_id)  # what send_held() looks for
         return held_by_switch
     held = _auto_hold_reason(proposal, policy, publisher, store)
     if held:
@@ -828,6 +830,26 @@ def auto_approve_and_send(
 def _local_day_start(now: datetime) -> datetime:
     local = now.astimezone()
     return local.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def send_held(
+    *, db_path: str | Path = DEFAULT_DB_PATH, publisher=None, policy: ApprovalPolicy | None = None, now: datetime | None = None
+) -> list[ActionResult]:
+    """Sends the messages the kill switch held, once it is released, so that none waits for a person: today's only, under the same rules as any
+    automatic send. An earlier day's is left, as a newer one takes its place."""
+    if kill_switch_pressed():
+        return []
+    since = _local_day_start(now or datetime.now(timezone.utc))
+    store = ProposalStore(db_path)
+    sent = []
+    for proposal_id in ids_with_action(db_path, HELD_BY_SWITCH_ACTION):
+        try:
+            proposal = store.get(proposal_id)
+        except ProposalNotFoundError:
+            continue
+        if proposal.status == PENDING and datetime.fromisoformat(proposal.created_at) >= since:
+            sent.append(auto_approve_and_send(proposal_id, publisher=publisher, policy=policy, store=store, db_path=db_path))
+    return sent
 
 
 def _gate_hold(proposal: Proposal, gates: GatePolicy, channel_ids: tuple[str, ...], now: datetime, db_path) -> str | None:

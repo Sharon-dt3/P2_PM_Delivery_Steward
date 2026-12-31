@@ -26,6 +26,7 @@ from pathlib import Path
 
 from spine.scheduling.catchup import DEFAULT_GRACE, CatchUp, CatchUpItem, RunLedger
 
+from pm.approval import service
 from pm.approval.proposals import FAILED_DELIVERY
 from pm.jobs import (
     channel_brief_job,
@@ -145,10 +146,17 @@ def enable(
         logger.warning("catch_up job=%s scheduled_for=%s late=%s", item.job_id, item.scheduled_for.isoformat(), item.late)
     if tick is not None:
         scheduler.add_job(
-            catch_up.run_missed, "interval", seconds=tick.total_seconds(), id=TICK_JOB_ID, coalesce=True, max_instances=1,
+            _look, "interval", args=(catch_up, db_path), seconds=tick.total_seconds(), id=TICK_JOB_ID, coalesce=True, max_instances=1,
             misfire_grace_time=6 * 3600,  # after a sleep it looks at once, not at the next interval
         )
     return CatchUpReport(enabled=True, armed_at=ledger.armed_at, just_armed=not existed, items=items, tick=tick)
+
+
+def _look(catch_up: CatchUp, db_path: str | Path) -> None:
+    """One look while running: make up what was slept through, and send what the kill switch held now that it is released."""
+    catch_up.run_missed()
+    for sent in service.send_held(db_path=db_path):
+        logger.warning("held_by_kill_switch_released proposal=%s outcome=%s", sent.proposal_id, sent.outcome)
 
 
 def ledger_for(db_path: str | Path, *, now: datetime | None = None) -> RunLedger | None:

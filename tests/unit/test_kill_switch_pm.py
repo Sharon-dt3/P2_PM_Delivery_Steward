@@ -7,7 +7,7 @@ flag is never read.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -215,3 +215,42 @@ def test_a_risk_log_proposal_is_approved_and_written_while_pressed_because_it_po
     result = service.approve_and_send(proposal.id, approver_id=APPROVER, policy=POLICY, severity="High", db_path=seeded_db_path)
 
     assert result.outcome == service.APPLIED_OUTCOME and store.get(proposal.id).status == APPLIED
+
+
+# --- what the switch held goes out by itself once it is released ------------------------------------------------------------------
+
+
+def held_brief(flag, db, log, n: int = 1) -> str:
+    pid = brief(db, n)
+    press(flag)
+    held = service.auto_approve_and_send(pid, publisher=log, policy=AUTO, db_path=db)
+    assert held.outcome == service.HELD_BY_KILL_SWITCH and status(db, pid) == PENDING
+    return pid
+
+
+def test_a_brief_the_switch_held_is_sent_once_after_release(flag, seeded_db_path, log):
+    pid = held_brief(flag, seeded_db_path, log)
+    assert service.send_held(db_path=seeded_db_path, publisher=log, policy=AUTO) == [] and log.read_log() == []  # still pressed
+    flag.unlink()
+
+    (sent,) = service.send_held(db_path=seeded_db_path, publisher=log, policy=AUTO)
+
+    assert sent.outcome == service.SENT and status(seeded_db_path, pid) == APPLIED and len(log.read_log()) == 1
+    assert service.send_held(db_path=seeded_db_path, publisher=log, policy=AUTO) == [] and len(log.read_log()) == 1
+
+
+def test_a_brief_held_on_an_earlier_day_is_not_made_up(flag, seeded_db_path, log):
+    pid = held_brief(flag, seeded_db_path, log)
+    flag.unlink()
+
+    later = datetime.now(timezone.utc) + timedelta(days=1)
+
+    assert service.send_held(db_path=seeded_db_path, publisher=log, policy=AUTO, now=later) == []
+    assert status(seeded_db_path, pid) == PENDING and log.read_log() == []
+
+
+def test_what_the_switch_never_held_is_left_alone(flag, seeded_db_path, log):
+    pid = brief(seeded_db_path)
+
+    assert service.send_held(db_path=seeded_db_path, publisher=log, policy=AUTO) == []
+    assert status(seeded_db_path, pid) == PENDING

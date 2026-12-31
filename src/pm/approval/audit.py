@@ -58,6 +58,16 @@ class AuditTrail:
     events: list[dict]  # every recorded decision, oldest first
 
 
+def ids_with_action(db_path: str | Path, action: str) -> list[str]:
+    """The proposals the trail records `action` for, each once, oldest first."""
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute("SELECT entity_id FROM audit WHERE action = ? GROUP BY entity_id ORDER BY MIN(id)", (action,)).fetchall()
+    finally:
+        conn.close()
+    return [row[0] for row in rows]
+
+
 def _iso_utc(stamp: str) -> str:
     """SQLite's default timestamps ("2026-10-05 11:32:31", UTC, no zone) as the
     same ISO 8601 form every other timestamp here uses."""
