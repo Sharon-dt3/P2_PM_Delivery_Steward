@@ -207,6 +207,7 @@ class AzureDevOpsTrackerSettings:
     timezone: str = "Asia/Colombo"
     cache_seconds: int = 60
     max_items: int = 20000
+    comment_projects: tuple[str, ...] = ()  # the only projects a comment may be added in (PM_AZURE_DEVOPS_COMMENT_PROJECTS); none: only read
 
     def __post_init__(self) -> None:
         unmapped = [p for p in self.projects if p not in self.mappings]
@@ -223,6 +224,9 @@ class AzureDevOpsTrackerSettings:
         if missing:
             raise AzureDevOpsError(f"the Azure DevOps tracker needs {', '.join(missing)} in .env (AZURE_DEVOPS_PROJECT is a comma-separated list of project names)")
         projects = tuple(p.strip() for p in env["AZURE_DEVOPS_PROJECT"].split(",") if p.strip())
+        comment_projects = tuple(p.strip() for p in env.get("PM_AZURE_DEVOPS_COMMENT_PROJECTS", "").split(",") if p.strip())
+        if "*" in comment_projects:
+            raise AzureDevOpsError("PM_AZURE_DEVOPS_COMMENT_PROJECTS takes project names, not *: name each project that may be written to")
         directory = env.get("PM_AZURE_DEVOPS_MAPPING_DIR") or DEFAULT_MAPPING_DIR
         return cls(
             organization_url=env["AZURE_DEVOPS_ORG_URL"].strip().rstrip("/"),
@@ -230,4 +234,5 @@ class AzureDevOpsTrackerSettings:
             projects=projects,
             mappings={p: AzureDevOpsMapping.for_project(p, directory) for p in projects},
             timezone=env.get("PM_AZURE_DEVOPS_TIMEZONE", "Asia/Colombo").strip() or "Asia/Colombo",
+            comment_projects=comment_projects,
         )

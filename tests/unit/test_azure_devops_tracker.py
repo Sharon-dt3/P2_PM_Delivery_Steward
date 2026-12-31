@@ -388,7 +388,7 @@ def test_the_history_of_an_item_is_read_with_its_own_projects_table():
 # ---- it only reads
 
 
-def test_nothing_is_ever_written_to_azure_devops():
+def test_reading_writes_nothing_to_azure_devops():
     fake = FakeAzureDevOps([work(1), work(2, "Blocked")], updates={1: [update(2, "2026-10-02T05:00:00Z", ("New", "Active"))]}, teams={"t": []})
     t = tracker(fake)
 
@@ -549,7 +549,7 @@ def test_an_identity_is_read_from_an_object_or_a_name_and_address():
 
 
 def test_a_comment_is_reduced_to_its_text():
-    assert comment_text("<div>a &lt;b&gt;<br/>c</div>") == "a <b>c"
+    assert comment_text("<div>a &lt;b&gt;<br/>c</div>") == "a <b>\nc"
 
 
 # ---- the factory and the snapshot
@@ -648,3 +648,84 @@ def test_the_script_reports_items_states_attributes_and_what_the_morning_rebuild
     assert "backlog -> in_progress" in out
     assert "The 15 attributes of FSP-1, resolved" in out and "cannot compute: needs actual effort" in out  # no time is logged on the sample item
     assert TOKEN not in out and "Retry" not in out
+
+
+# ---- comments, where the operator allows them (PM_AZURE_DEVOPS_COMMENT_PROJECTS)
+
+
+def posted(fake):
+    return [r for r in fake.writes if r.method == "POST"]
+
+
+def test_a_comment_is_added_in_an_allowed_project_and_reads_back_word_for_word():
+    fake = FakeAzureDevOps([work(1)])
+    t = tracker(fake, comment_projects=(PROJECT,))
+    words = 'From p1-agent-test (2026-10-09): "FSP-1" is <half> done & waiting\nsecond line'
+
+    made = t.add_comment("FSP-1", words, ["from-channel"])
+
+    assert (made.item_id, made.body, made.tags) == ("FSP-1", words, ["from-channel"])
+    assert [c.body for c in t.list_comments("FSP-1")] == [words]  # what stops it being added twice
+    (sent,) = posted(fake)
+    assert urlpath(sent) == f"/{PROJECT}/_apis/wit/workItems/1/comments" and sent.url.params["api-version"] == "7.1-preview.4"
+
+
+@pytest.mark.parametrize("status", [401, 403, 500])
+def test_a_refused_comment_is_sent_once_and_says_why_without_the_token(status):
+    fake = FakeAzureDevOps([work(1)])
+    t = tracker(fake, comment_projects=(PROJECT,))
+    t.get_item("FSP-1")
+    fake.fail = {"/comments": [status, status]}
+
+    with pytest.raises(AzureDevOpsError) as refused:
+        t.add_comment("FSP-1", "hello")
+
+    assert len([r for r in fake.requests if urlpath(r).endswith("/comments")]) == 1
+    assert ("Work Items (read and write)" in str(refused.value)) is (status != 500)
+    assert TOKEN not in str(refused.value)
+
+
+@pytest.mark.parametrize(("allowed", "kind", "item", "written"), [
+    ((PROJECT,), "comment", "FSP-1", True),
+    ((PROJECT,), "create", None, False),
+    ((PROJECT,), "comment", "DEB-1", False),
+    (("Another project",), "comment", "FSP-1", False),
+    ((), "comment", "FSP-1", False),
+])
+def test_only_a_comment_on_an_allowed_projects_item_can_be_written(allowed, kind, item, written):
+    assert tracker(FakeAzureDevOps([work(1)]), comment_projects=allowed).can_write(kind, item) is written
+
+
+def test_nothing_is_sent_for_a_comment_on_a_project_that_is_not_allowed():
+    fake = FakeAzureDevOps([work(1)])
+
+    with pytest.raises(TrackerReadOnlyError, match="not added to Azure DevOps"):
+        tracker(fake, comment_projects=("Another project",)).add_comment("FSP-1", "hello")
+
+    assert fake.requests == []
+
+
+def test_the_projects_that_may_be_commented_on_are_named_one_by_one():
+    env = {**ENV, "PM_AZURE_DEVOPS_COMMENT_PROJECTS": f" {PROJECT} "}
+    assert AzureDevOpsTrackerSettings.from_env(env).comment_projects == (PROJECT,)
+    assert AzureDevOpsTrackerSettings.from_env(ENV).comment_projects == ()
+    with pytest.raises(AzureDevOpsError, match="not \\*"):
+        AzureDevOpsTrackerSettings.from_env({**env, "PM_AZURE_DEVOPS_COMMENT_PROJECTS": "*"})
+
+
+def test_an_approved_card_adds_its_comment_once():
+    from types import SimpleNamespace
+
+    from pm.approval import tracker_apply
+
+    fake = FakeAzureDevOps([work(1)])
+    t = tracker(fake, comment_projects=(PROJECT,))
+    item = {"kind": "comment", "item_id": "FSP-1", "body": "From p1-agent-test (2026-10-09): working on FSP-1", "tags": [],
+            "reference": {"channel_display_name": "p1-agent-test", "message_id": "m1", "date": "2026-10-09"}}
+    proposal = SimpleNamespace(type=next(iter(tracker_apply.TRACKER_WRITE_TYPES)), payload={"items": [item]})
+
+    tracker_apply.write(tracker_apply.plan_writes(proposal, tracker=t), t)
+
+    assert [c.body for c in t.list_comments("FSP-1")] == [item["body"]] and len(posted(fake)) == 1
+    with pytest.raises(tracker_apply.TrackerApplyRefused, match="already has this comment"):
+        tracker_apply.plan_writes(proposal, tracker=t)

@@ -227,3 +227,44 @@ def test_a_project_can_still_be_set_to_ask_before_recording_a_risk(folder):
     enter(folder, environ, main_settings=folder.parents[1] / "main.env")
 
     assert environ["PM_AUTO_RECORD_RISKS"] == "0"
+
+
+@pytest.mark.parametrize(("own", "allowed"), [
+    ({"PM_JIRA_PROJECTS": "BA"}, "BA"),
+    ({"PM_JIRA_PROJECTS": " BA, BCM "}, "BA,BCM"),
+    ({"PM_JIRA_PROJECTS": "*"}, ""),
+    ({}, ""),
+    ({"PM_JIRA_PROJECTS": "BA", "PM_JIRA_COMMENT_PROJECTS": ""}, ""),
+    ({"PM_JIRA_PROJECTS": "BA", "PM_JIRA_COMMENT_PROJECTS": "RD"}, "RD"),
+])
+def test_an_instance_may_comment_on_its_own_project_and_not_on_the_main_agents(tmp_path, monkeypatch, own, allowed):
+    main = tmp_path / "main.env"
+    main.write_text("PM_JIRA_COMMENT_PROJECTS=DEB\n", encoding="utf-8")
+    folder = tmp_path / "instance"
+    folder.mkdir()
+    (folder / ".env").write_text("".join(f"{k}={v}\n" for k, v in {"BASE_SETTINGS": "../main.env", **own}.items()), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    environ: dict[str, str] = {}
+
+    enter(folder, environ, main_settings=main)
+
+    assert environ["PM_JIRA_COMMENT_PROJECTS"] == allowed
+
+
+@pytest.mark.parametrize(("own", "allowed"), [
+    ({"AZURE_DEVOPS_PROJECT": "Field Service Portal"}, "Field Service Portal"),
+    ({}, ""),  # never the main agent's
+    ({"AZURE_DEVOPS_PROJECT": "Field Service Portal", "PM_AZURE_DEVOPS_COMMENT_PROJECTS": ""}, ""),
+])
+def test_an_instance_may_comment_on_its_own_azure_devops_project_only(tmp_path, monkeypatch, own, allowed):
+    main = tmp_path / "main.env"
+    main.write_text("AZURE_DEVOPS_PROJECT=Main Project\nPM_AZURE_DEVOPS_COMMENT_PROJECTS=Main Project\n", encoding="utf-8")
+    folder = tmp_path / "instance"
+    folder.mkdir()
+    (folder / ".env").write_text("".join(f"{k}='{v}'\n" for k, v in {"BASE_SETTINGS": "../main.env", **own}.items()), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    environ: dict[str, str] = {}
+
+    enter(folder, environ, main_settings=main)
+
+    assert environ["PM_AZURE_DEVOPS_COMMENT_PROJECTS"] == allowed

@@ -90,6 +90,12 @@ class FakeAzureDevOps:
                 return httpx.Response(200, json={"workItems": [{"id": n} for n in sorted(self.items) if self.items[n]["fields"]["System.TeamProject"] == path.split("/")[1]]})
             if path == "/_apis/wit/workitemsbatch":
                 return httpx.Response(200, json={"value": [None if n in self.unseen else self.items.get(n) for n in body["ids"]]})
+            added = re.fullmatch(r"/[^/]+/_apis/wit/workItems/(\d+)/comments", path)
+            if added:
+                pages = self.comments.setdefault(int(added.group(1)), [[]])
+                made = {"id": 900 + len(pages[-1]), "text": body["text"], "createdDate": "2026-10-20T05:00:00Z", "createdBy": {"uniqueName": "agent@example.invalid"}}
+                pages[-1].append(made)
+                return httpx.Response(200, json=made)
             return httpx.Response(404)
         match = re.fullmatch(r"/_apis/wit/workitems/(\d+)(/updates)?", path)
         if match:

@@ -24,8 +24,8 @@ Nothing here writes to the tracker or the risk log. The two proposals are decide
 batch writes its entries to the risk log (pm.approval.risk_apply); approving the tracker batch writes its items and
 comments to the tracker (pm.approval.tracker_apply).
 
-A tracker that is only read (Jira here) gets no tracker batch unless PM_PROPOSE_TRACKER_WHEN_READ_ONLY=1 (set here since 20 Dec 2026): approving
-one can then only fail, with the reason, and nothing is written. Without it, its lines are skipped with that reason; the risk batch is made as usual.
+A tracker that is only read is proposed only the changes it can still take (for Jira, a comment in a project the operator named); the rest of its lines
+are skipped with the reason, so nobody is asked to approve something that could only fail. PM_PROPOSE_TRACKER_WHEN_READ_ONLY=1 proposes them all anyway.
 
 A record that was not cleared (the scope/consent flag not true), or is not the published schema, is refused by pm.channel.record
 before anything is planned: zero proposals, and one row in the audit log saying why.
@@ -38,7 +38,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -87,7 +87,8 @@ class TrackerView:
     risks: tuple[RiskFacts, ...] = ()
     sprints: tuple[SprintFacts, ...] = ()
     keys: ItemKeys = SHAPE_ONLY  # how the tracker writes an item id, to find the ids a line names
-    writable: bool = True  # False: the tracker is only read, so no change to it is proposed
+    writable: bool = True  # False: the tracker is only read, so only what `can_write` allows is proposed
+    can_write: Callable[[str, str | None], bool] | None = None  # asked for each change of a tracker that is only read; None: nothing
     takes_unnamed: bool = True  # False: the channel is shared between projects, so a blocker naming no item is nobody's in particular
 
     @classmethod
@@ -98,6 +99,7 @@ class TrackerView:
             sprints=tuple(SprintFacts(s.id, s.start_date, s.end_date) for s in tracker.list_sprints()),
             keys=item_keys_of(tracker),
             writable=tracker.writable,
+            can_write=None if tracker.writable else tracker.can_write,
         )
 
     def sprint_covering(self, day: str) -> str | None:
@@ -249,9 +251,10 @@ def plan_batches(record: ChannelRecord, view: TrackerView) -> Plan:
             else:
                 skip(TRACKER_SET, line, "names no tracker item")
     if not view.writable and not _proposes_when_read_only():
+        refused = [i for i in plan.tracker_items if not (view.can_write and view.can_write(i["kind"], i.get("item_id")))]
         plan.skipped += [{"set": TRACKER_SET, "message_id": i["reference"]["message_id"], "section": i["reference"]["section"],
-                          "reason": "the tracker is read-only here, so no change to it is proposed"} for i in plan.tracker_items]
-        plan.tracker_items = []
+                          "reason": "the tracker is read-only here, so no change to it is proposed"} for i in refused]
+        plan.tracker_items = [i for i in plan.tracker_items if i not in refused]
     return plan
 
 
