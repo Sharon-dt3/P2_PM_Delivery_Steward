@@ -16,6 +16,7 @@ from pm.adapters.item_links import link_items
 from pm.adapters.tracker_factory import get_tracker
 from pm.approval.audit import AGENT, write_audit
 from pm.approval.proposals import BRIEF_PROPOSAL_TYPE, EOD_PROPOSAL_TYPE
+from pm.approval.supersede import supersede_older
 from pm.channelbrief.facts import MORNING, ChannelBriefFacts
 from pm.channelbrief.identity import identify
 from pm.channelbrief.render import commit_evidence, evidence_lines, render_message
@@ -38,6 +39,7 @@ def _store_once(proposal_type: str, target: str, local_date: str, *, db_path, bu
         db_path, actor=AGENT, action="proposal.created", proposal_id=proposal.id,
         details={"type": proposal_type, "target": target, "local_date": local_date, **audit},
     )
+    supersede_older(proposal, db_path=db_path)  # an older one still waiting for this channel is out of date
     return proposal, True
 
 
