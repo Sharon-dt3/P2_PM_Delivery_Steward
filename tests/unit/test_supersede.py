@@ -124,3 +124,25 @@ def test_making_the_weekly_draft_supersedes_last_weeks_through_the_job_path(seed
     assert created and status(seeded_db_path, old) == REJECTED and status(seeded_db_path, new) == PENDING
     again, created_again = proposals.propose_weekly_report(text="t", figures=[], snapshots={}, week_ending="2026-12-18", db_path=seeded_db_path)
     assert (again.id, created_again) == (new.id, False)
+
+
+def test_the_channel_brief_path_also_sets_an_older_waiting_brief_aside(seeded_db_path):
+    """The morning brief and evening summary that run live are made here, not by the propose functions above."""
+    from pm.channelbrief.facts import MORNING
+    from pm.channelbrief.proposal import propose_with_tracker
+
+    def brief(local_date):
+        proposal, created = propose_with_tracker(
+            MORNING, f"Morning brief for {local_date}", section=None, facts=None, channel_id="channel-a", channel_name="A",
+            local_date=local_date, db_path=seeded_db_path,
+        )
+        assert created
+        return proposal
+
+    old = brief("2026-10-01")
+    new = brief("2026-10-02")
+
+    store = ProposalStore(seeded_db_path)
+    assert store.get(old.id).status == REJECTED
+    assert store.get(old.id).approver_id == SUPERSEDER
+    assert store.get(new.id).status == PENDING
