@@ -213,7 +213,7 @@ class LLMGateway:
 
         if not skip_cache:
             cached = self._read_cache(cache_key)
-            if cached is not None:
+            if cached is not None and not cached.get("degraded"):  # ask again: Claude may be back
                 response = LLMResponse(**cached, cache_hit=True)
                 self._log_call(response, cache_key)
                 return response
