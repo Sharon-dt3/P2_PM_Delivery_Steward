@@ -62,7 +62,7 @@ from pm.instance import InstanceRefused, entered
 from pm.jobs.end_of_day_job import run_end_of_day_job
 from pm.jobs.morning_brief_job import run_morning_brief_job
 from pm.scheduling import catch_up as catch_up_on_startup
-from pm.scheduling import risk_agent, risk_gaps, tracker_delta
+from pm.scheduling import chat_changes, risk_agent, risk_gaps, tracker_delta
 from pm.scheduling import weekly_report as weekly
 from pm.scheduling.channel_briefs import (
     add_batch_jobs,
@@ -383,6 +383,9 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
         options = {"tracker": True} if args.tracker_evening else {}
         if watch_for_summaries(entries, db_path=args.db, **options, **({"batches": False} if args.tracker_only else {})):
             print("The evening brief is made as soon as the day's work summary is saved; its own time is the backstop (PM_EVENING_EARLY=0 turns this off).")
+    changes = chat_changes.start(entries, db_path=args.db)
+    if changes:
+        print(f"Ticket changes asked for in the channel are made at once, in: {os.environ.get(chat_changes.ENV_PROJECTS)}.")
     try:
         while True:
             _time.sleep(HEARTBEAT_SECONDS)
@@ -391,6 +394,8 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
     except KeyboardInterrupt:
         print("Stopping.")
     finally:
+        if changes:
+            changes.set()
         stop_waiting()  # an evening brief waiting for P1's record gives up now, or the process would stay until its wait ended
         scheduler.shutdown(wait=False)
         heartbeat.remove()

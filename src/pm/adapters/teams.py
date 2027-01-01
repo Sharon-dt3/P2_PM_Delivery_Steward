@@ -26,9 +26,14 @@ MockTeamsReader or duplicating P1's fixture data into this repo.
 
 from __future__ import annotations
 
+import json
+import logging
 import os
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 
+import httpx
 from p1.adapters.teams_publisher import TeamsPublisher
 from p1.adapters.teams_publisher_mock import LogPublisher
 from p1.adapters.teams_reader import TeamsReader
@@ -47,6 +52,45 @@ P1_REPO_ROOT = Path(os.environ.get("P1_REPO_ROOT", str(_DEFAULT_P1_REPO_ROOT)))
 P1_FIXTURES_DIR = P1_REPO_ROOT / "seed" / "fixtures"
 
 DEFAULT_LOG_PATH = Path("data/outbound_log.jsonl")
+CHANNEL_REPLY = "channel_reply"
+
+# The flow's address carries its signature, and httpx logs whole addresses: it is taken out of what is logged.
+_SIGNATURE = re.compile(r"""(?<=sig=)[^&\s'"<>]+""", re.IGNORECASE)
+
+
+def _hide_signature(record: logging.LogRecord) -> bool:
+    message = record.getMessage()
+    if _SIGNATURE.search(message):
+        record.msg, record.args = _SIGNATURE.sub("<hidden>", message), ()
+    return True
+
+
+logging.getLogger("httpx").addFilter(_hide_signature)
+
+
+def reply_in_thread(channel_id: str, message_id: str, content: str, *, transport: httpx.BaseTransport | None = None) -> None:
+    """A reply under a channel message, through the same posting flow (its channel_reply branch). Written here because the copy of P1's
+    publisher this agent has installed predates replies. "mock" writes it to the outbound log, as every other message is."""
+    if os.environ.get("TEAMS_PUBLISHER_MODE", "mock") != "power_automate":
+        log = Path(os.environ.get("TEAMS_PUBLISHER_LOG_PATH") or DEFAULT_LOG_PATH)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        entry = {"action_type": CHANNEL_REPLY, "target": channel_id, "message_id": message_id, "content": content,
+                 "logged_at": datetime.now(timezone.utc).isoformat()}
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
+        return
+    flow_url = os.environ.get("POWER_AUTOMATE_FLOW_URL")
+    if not flow_url:
+        raise RuntimeError("TEAMS_PUBLISHER_MODE=power_automate requires POWER_AUTOMATE_FLOW_URL")
+    team = os.environ.get("PM_TEAMS_TEAM_ID", "").strip()
+    body = {"action_type": CHANNEL_REPLY, "target": channel_id, "content": content, "message_id": message_id} | ({"team_id": team} if team else {})
+    try:
+        with httpx.Client(timeout=10, transport=transport) as client:
+            response = client.post(flow_url, json=body)
+    except httpx.HTTPError as exc:  # its own message can carry the address
+        raise RuntimeError(f"could not reach the Power Automate flow ({type(exc).__name__})") from None
+    if response.status_code >= 400:
+        raise RuntimeError(f"the Power Automate flow answered HTTP {response.status_code}")
 
 
 def get_teams_reader(

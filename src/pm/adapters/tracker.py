@@ -38,6 +38,7 @@ import json
 import sqlite3
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
@@ -144,6 +145,14 @@ class TrackerReadOnlyError(Exception):
 NO_SPRINT = "none"  # the sprint id of an item a real tracker lists in no sprint
 
 
+@dataclass(frozen=True)
+class StatusMove:
+    """One status an item can be moved to: the tracker's own name for it, and P2's word for it (the name again when it is not mapped)."""
+
+    name: str
+    group: str
+
+
 class Tracker(ABC):
     """Read/write access to the delivery tracker. A narrow interface,
     not a passthrough for whatever a real tracker product's API happens
@@ -175,6 +184,28 @@ class Tracker(ABC):
     def can_write(self, kind: str, item_id: str | None) -> bool:
         """Whether an approved change of this kind could be carried out."""
         return self.writable and self.refusal(kind, item_id) is None
+
+    # ---- a status change a person asks for in chat (pm.chatchanges). Off unless a tracker says otherwise.
+
+    def change_prefixes(self) -> tuple[str, ...]:
+        """The id prefixes (DEB for DEB-42) of the projects whose items may be moved on a person's request; none: nothing is moved."""
+        return ()
+
+    def current_status(self, item_id: str) -> StatusMove:
+        item = self.get_item(item_id)
+        return StatusMove(item.status_label or item.status, item.status)
+
+    def status_moves(self, item_id: str) -> list[StatusMove]:
+        """The statuses the tracker lets this item be moved to now."""
+        raise TrackerReadOnlyError("this tracker does not move items")
+
+    def is_project_member(self, item_id: str, *, email: str | None, name: str | None) -> bool:
+        """Whether this person is on the item's project, by sign-in address or else by exact name. Unsure is no."""
+        return False
+
+    def add_change_note(self, item_id: str, body: str) -> None:
+        """A comment saying who asked for a change that was just made."""
+        raise TrackerReadOnlyError("this tracker does not move items")
 
     @abstractmethod
     def create_item(self, payload: TrackerItem) -> TrackerItem:

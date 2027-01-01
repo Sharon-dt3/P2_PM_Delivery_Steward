@@ -122,6 +122,9 @@ def enter(folder: str | Path, environ: MutableMapping[str, str] | None = None, *
         environ["PM_JIRA_COMMENT_PROJECTS"] = _project_list(environ["PM_JIRA_PROJECTS"])
     if "PM_AZURE_DEVOPS_COMMENT_PROJECTS" not in own:  # the same for Azure DevOps: only a project its own file names
         environ["PM_AZURE_DEVOPS_COMMENT_PROJECTS"] = _project_list(own.get("AZURE_DEVOPS_PROJECT", ""))
+    if "PM_CHAT_CHANGE_PROJECTS" not in own:  # a person on the project may ask in the channel for its tickets to be moved: its own project only
+        project = own.get("AZURE_DEVOPS_PROJECT", "") if environ.get("PM_TRACKER") == "azure_devops" else environ["PM_JIRA_PROJECTS"]
+        environ["PM_CHAT_CHANGE_PROJECTS"] = _project_list(project)
     if environ.get("PM_TRACKER") == "azure_devops":
         try:
             ensure_mapping(path, environ)

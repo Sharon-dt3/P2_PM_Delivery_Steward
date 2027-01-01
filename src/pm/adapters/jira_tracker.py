@@ -48,6 +48,7 @@ from pm.adapters.tracker import (
     ItemFilter,
     ItemNotFoundError,
     Sprint,
+    StatusMove,
     Tracker,
     TrackerItem,
     TrackerReadOnlyError,
@@ -101,6 +102,7 @@ class JiraTrackerSettings:
     cache_seconds: int = 60
     max_issues: int = 20000
     comment_projects: tuple[str, ...] = ()  # the only projects a comment may be added in (PM_JIRA_COMMENT_PROJECTS); none: Jira is only read
+    change_projects: tuple[str, ...] = ()  # the only projects an item may be moved in when a person asks (PM_CHAT_CHANGE_PROJECTS)
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> JiraTrackerSettings:
@@ -120,6 +122,7 @@ class JiraTrackerSettings:
             token=env["JIRA_API_TOKEN"].strip(),
             projects=projects,
             comment_projects=comment_projects,
+            change_projects=tuple(p.strip() for p in env.get("PM_CHAT_CHANGE_PROJECTS", "").split(",") if p.strip() and p.strip() != "*"),
             status_map=StatusMap.from_file(env.get("PM_JIRA_STATUS_MAP") or DEFAULT_STATUS_MAP_PATH),
             timezone=env.get("PM_JIRA_TIMEZONE", "Asia/Colombo").strip() or "Asia/Colombo",
         )
@@ -469,6 +472,9 @@ class JiraTracker(Tracker):
         added it, and `list_comments` is how a second try finds that out."""
         if _project_of(item_id) not in self._s.comment_projects:
             raise TrackerReadOnlyError("the Jira tracker is read-only: this comment was not added to Jira")
+        return self._post_comment(item_id, body, tags)
+
+    def _post_comment(self, item_id: str, body: str, tags: list[str] | None) -> ItemComment:
         self._one(item_id)  # an item that is not there raises before anything is sent
         try:
             response = self._http.request("POST", f"/rest/api/3/issue/{item_id}/comment", json={"body": adf_document(body)})
@@ -490,5 +496,70 @@ class JiraTracker(Tracker):
     def create_item(self, payload: TrackerItem) -> TrackerItem:
         raise TrackerReadOnlyError("the Jira tracker is read-only: this item was not created in Jira")
 
+    # ---- a move a person asked for, in the projects the operator named
+
+    def change_prefixes(self) -> tuple[str, ...]:
+        return self._s.change_projects
+
+    def _may_change(self, item_id: str) -> None:
+        if _project_of(item_id) not in self._s.change_projects:
+            raise TrackerReadOnlyError("the Jira tracker is read-only: this item was not moved in Jira")
+
+    def _forget(self, item_id: str) -> None:
+        """What was read before a change is not what is there now."""
+        self._single.pop(item_id, None)
+        self._loaded_at = None
+
+    def _transitions(self, item_id: str) -> list[dict[str, Any]]:
+        try:
+            return self._get(f"/rest/api/3/issue/{item_id}/transitions")["transitions"]
+        except _NotFound:
+            raise ItemNotFoundError(item_id) from None
+
+    def current_status(self, item_id: str) -> StatusMove:
+        self._forget(item_id)  # a move is decided on the status as it is this moment
+        return super().current_status(item_id)
+
+    def status_moves(self, item_id: str) -> list[StatusMove]:
+        self._may_change(item_id)
+        names = dict.fromkeys(str(t["to"]["name"]) for t in self._transitions(item_id))
+        return [StatusMove(name, self._s.status_map.apply(name)) for name in names]
+
     def transition(self, item_id: str, to_status: str) -> TrackerItem:
-        raise TrackerReadOnlyError("the Jira tracker is read-only: this item was not moved in Jira")
+        """Sent once and never retried: `current_status` is how a second try finds that it was made."""
+        self._may_change(item_id)
+        wanted = to_status.strip().lower()
+        found = next((t for t in self._transitions(item_id) if str(t["to"]["name"]).strip().lower() == wanted), None)
+        if found is None:
+            raise JiraError(f"Jira does not offer a move of {item_id} to {to_status} from where it is")
+        try:
+            response = self._http.request("POST", f"/rest/api/3/issue/{item_id}/transitions", json={"transition": {"id": found["id"]}})
+        except httpx.TransportError as exc:
+            raise JiraError(f"no answer from Jira ({type(exc).__name__}): check {item_id} before trying again") from None
+        finally:
+            self._forget(item_id)
+        if response.status_code != 204:
+            why = {400: ": this move asks for more than a status, so make it in Jira", 401: ": the token was refused",
+                   403: ": the account or its token may not move tickets there"}.get(response.status_code, "")
+            raise JiraError(f"Jira did not move {item_id} (HTTP {response.status_code}){why}")
+        return self._one(item_id)
+
+    def add_change_note(self, item_id: str, body: str) -> None:
+        self._may_change(item_id)
+        self._post_comment(item_id, body, None)
+
+    def is_project_member(self, item_id: str, *, email: str | None, name: str | None) -> bool:
+        """The people Jira lets a ticket of the project be given to. Jira may hide their addresses, so a search by a full address that
+        finds exactly one person is that person."""
+        project = _project_of(item_id)
+        for wanted, field_name in ((email, "emailAddress"), (name, "displayName")):
+            if not (wanted or "").strip():
+                continue
+            key = wanted.strip().lower()
+            found = self._get("/rest/api/3/user/assignable/search", {"project": project, "query": wanted.strip(), "maxResults": PAGE})
+            people = [p for p in found if p.get("accountType", "atlassian") == "atlassian" and p.get("active", True)]
+            if any(str(p.get(field_name) or "").strip().lower() == key for p in people):
+                return True
+            if field_name == "emailAddress" and len(people) == 1 and not people[0].get("emailAddress"):
+                return True
+        return False
