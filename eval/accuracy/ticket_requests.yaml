@@ -1,0 +1,42 @@
+# Messages people might post in a channel, and what should happen to the tickets.
+# Add a line whenever a real message is read wrongly. Run: scripts/accuracy_ticket_requests.py
+#
+# Each case has one right answer:
+#   moves:  these tickets move, and a reply is posted
+#   asks:   nothing moves, and a reply is posted (a question, or why not)
+#   silent: nothing moves and nothing is posted
+# `after` is an earlier message in the same thread. `start` sets where tickets are before.
+# The tickets are made up (RSA-1, RSA-2). Both start at To Do unless `start` says otherwise.
+# A ticket can be in To Do, In Progress, In Review, Blocked or Done.
+cases:
+  # A clear request
+  - {say: "move RSA-1 to In Progress", moves: {RSA-1: In Progress}}
+  - {say: "I am working on RSA-1. move it to In Progress", moves: {RSA-1: In Progress}}
+  - {say: "RSA-1 isn't blocked anymore, please change it to in progress", moves: {RSA-1: In Progress}, start: {RSA-1: Blocked}}
+  - {say: "RSA-1 is unblocked now, move it to in progress", moves: {RSA-1: In Progress}, start: {RSA-1: Blocked}}
+  - {say: "can you mark RSA-1 as done", moves: {RSA-1: Done}, start: {RSA-1: In Progress}}
+  - {say: "close RSA-1 please", moves: {RSA-1: Done}, start: {RSA-1: In Review}}
+  - {say: "RSA-1 to review please", moves: {RSA-1: In Review}, start: {RSA-1: In Progress}}
+  - {say: "please put RSA-1 back to To Do", moves: {RSA-1: To Do}, start: {RSA-1: In Progress}}
+  - {say: "move RSA-1 and RSA-2 to done", moves: {RSA-1: Done, RSA-2: Done}}
+  - {say: "set RSA-1 to blocked, waiting for access", moves: {RSA-1: Blocked}, start: {RSA-1: In Progress}}
+  - {say: "hey can someone move rsa-1 into progress?", moves: {RSA-1: In Progress}}
+  - {after: "The login page on RSA-1 is ready to look at", say: "move it to in review", moves: {RSA-1: In Review}, start: {RSA-1: In Progress}}
+
+  # Not a request: a report, a question, a plan or a "don't"
+  - {say: "RSA-1 is done", silent: true}
+  - {say: "I finished RSA-1 today", silent: true}
+  - {say: "I am working on RSA-1", silent: true}
+  - {say: "RSA-1 is blocked on access", silent: true}
+  - {say: "should we close RSA-1?", silent: true}
+  - {say: "don't move RSA-1 to done yet", silent: true}
+  - {say: "we will move RSA-1 to done tomorrow after testing", silent: true}
+  - {say: "yesterday I moved RSA-1 to done", silent: true}
+  - {say: "if RSA-1 passes testing, move it to done", silent: true}
+  - {say: "Today's update: I fixed the login page and wrote its tests.", silent: true}
+
+  # A request that cannot be carried out as it stands
+  - {say: "move it to in progress", asks: true}
+  - {say: "please change RSA-1", asks: true}
+  - {say: "move RSA-9 to done", asks: true}
+  - {say: "move RSA-1 to deployed", asks: true}
