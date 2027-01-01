@@ -42,7 +42,7 @@ from spine.approval.proposals import (
 from spine.approval.write_guard import WriteRefusedError, guarded_send
 
 from pm.adapters.risk_log import RiskLogStore
-from pm.adapters.teams import get_teams_publisher
+from pm.adapters.teams import get_teams_publisher, reply_in_thread
 from pm.adapters.tracker import Tracker
 from pm.adapters.tracker_factory import get_tracker
 from pm.approval import report_apply, risk_apply, risk_close_apply, tracker_apply
@@ -58,6 +58,7 @@ from pm.approval.proposals import (
     WEEKLY_REPORT_PROPOSAL_TYPE,
 )
 from pm.channel.batches import CHANNEL_RISK_PROPOSAL_TYPE, CHANNEL_TRACKER_PROPOSAL_TYPE
+from pm.chatchanges import apply as chat_apply
 from pm.commitments import delivery
 from pm.mirror.hook import mirrored
 from pm.reporting.morning_brief import _AS_RECORDED
@@ -76,6 +77,7 @@ RISK_WRITE_TYPES = risk_apply.RISK_WRITE_TYPES
 RISK_CLOSE_TYPES = risk_close_apply.RISK_CLOSE_TYPES  # marks an entry closed: no severity, nothing sent
 TRACKER_WRITE_TYPES = tracker_apply.TRACKER_WRITE_TYPES
 REPORT_WRITE_TYPES = report_apply.REPORT_WRITE_TYPES  # a weekly report: approving SAVES the final version, nothing is sent
+CHAT_CHANGE_TYPES = frozenset({chat_apply.CHANGE_TYPE, chat_apply.REPLY_TYPE})  # made and approved by pm.chatchanges; only retried here
 EXECUTABLE_TYPES = MESSAGE_TYPES | RISK_WRITE_TYPES | RISK_CLOSE_TYPES | TRACKER_WRITE_TYPES | REPORT_WRITE_TYPES
 CHANNEL_BATCH_TYPES = frozenset({CHANNEL_TRACKER_PROPOSAL_TYPE, CHANNEL_RISK_PROPOSAL_TYPE})  # PM-26: batches from P1's outcome record
 
@@ -478,7 +480,7 @@ def send_approved(
         wanted = store.get(proposal_id)
     except ProposalNotFoundError:
         wanted = None
-    if wanted is not None and wanted.type in RISK_WRITE_TYPES | RISK_CLOSE_TYPES | TRACKER_WRITE_TYPES | REPORT_WRITE_TYPES:  # a retry of a write posts nothing
+    if wanted is not None and wanted.type in RISK_WRITE_TYPES | RISK_CLOSE_TYPES | TRACKER_WRITE_TYPES | REPORT_WRITE_TYPES | CHAT_CHANGE_TYPES:  # a retry here needs no publisher
         return _execute(proposal_id, actor=AGENT, publisher=None, policy=policy, store=store, db_path=db_path, risk_log=risk_log, tracker=tracker)
     try:
         publisher = publisher if publisher is not None else get_teams_publisher()
@@ -637,6 +639,24 @@ def _execute_tracker_write(proposal: Proposal, *, actor: str, store: ProposalSto
     return ActionResult(proposal.id, APPLIED_OUTCOME, "in the tracker: " + " and ".join(p for p in parts if p) + skipped + placed)
 
 
+def _execute_chat_change(proposal: Proposal, *, actor: str, store: ProposalStore, db_path, tracker: Tracker | None) -> ActionResult:
+    """A retry of a ticket change asked for in chat, or of the answer to it (pm.chatchanges)."""
+    if proposal.type == chat_apply.REPLY_TYPE and (held := _held_by_kill_switch(proposal.id)):
+        return held
+    try:
+        if proposal.type == chat_apply.CHANGE_TYPE:
+            chat_apply.move(proposal, tracker=tracker or get_tracker(db_path=db_path), store=store, db_path=db_path, actor=actor)
+            return ActionResult(proposal.id, APPLIED_OUTCOME, f"{proposal.payload['ticket']} is {proposal.payload['to']}")
+        chat_apply.reply(proposal, send_reply=reply_in_thread, store=store, db_path=db_path, actor=actor)
+        return ActionResult(proposal.id, SENT, f"replied in {proposal.payload['target_channel']}")
+    except (WriteRefusedError, chat_apply.TicketMovedError) as exc:
+        return ActionResult(proposal.id, REFUSED, str(exc))
+    except Exception as exc:  # noqa: BLE001 - guarded_send already logged send_failed; report, never raise
+        write_audit(db_path, actor=actor, action="proposal.send_failed", proposal_id=proposal.id,
+                    details={"error": f"{type(exc).__name__}: {exc}"[:300]})
+        return ActionResult(proposal.id, SEND_FAILED, f"{type(exc).__name__}: {exc}")
+
+
 def _execute_report_save(proposal: Proposal, *, actor: str, store: ProposalStore, db_path) -> ActionResult:
     """Save an approved weekly report as its final version, through the same gate as a send: guarded_send refuses anything not approved and logs
     the attempt. Nothing is sent anywhere, and the audit says so."""
@@ -674,6 +694,8 @@ def _execute(
         return _execute_tracker_write(proposal, actor=actor, store=store, db_path=db_path, tracker=tracker)
     if proposal.type in REPORT_WRITE_TYPES:
         return _execute_report_save(proposal, actor=actor, store=store, db_path=db_path)
+    if proposal.type in CHAT_CHANGE_TYPES:
+        return _execute_chat_change(proposal, actor=actor, store=store, db_path=db_path, tracker=tracker)
     unsupported = _not_executable(proposal)  # defence in depth: whatever its status, only a message, a risk-log write, a tracker write or a report save is carried out
     if unsupported:
         return ActionResult(proposal_id, REFUSED, unsupported)

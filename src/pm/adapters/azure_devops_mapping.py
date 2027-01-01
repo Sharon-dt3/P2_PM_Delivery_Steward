@@ -208,6 +208,7 @@ class AzureDevOpsTrackerSettings:
     cache_seconds: int = 60
     max_items: int = 20000
     comment_projects: tuple[str, ...] = ()  # the only projects a comment may be added in (PM_AZURE_DEVOPS_COMMENT_PROJECTS); none: only read
+    change_projects: tuple[str, ...] = ()  # the only projects an item may be moved in when a person asks (PM_CHAT_CHANGE_PROJECTS)
 
     def __post_init__(self) -> None:
         unmapped = [p for p in self.projects if p not in self.mappings]
@@ -235,4 +236,5 @@ class AzureDevOpsTrackerSettings:
             mappings={p: AzureDevOpsMapping.for_project(p, directory) for p in projects},
             timezone=env.get("PM_AZURE_DEVOPS_TIMEZONE", "Asia/Colombo").strip() or "Asia/Colombo",
             comment_projects=comment_projects,
+            change_projects=tuple(p.strip() for p in env.get("PM_CHAT_CHANGE_PROJECTS", "").split(",") if p.strip() in projects),
         )

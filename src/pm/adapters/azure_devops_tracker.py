@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import functools
 import html
+import json
 import logging
 import re
 import time as _time
@@ -70,6 +71,7 @@ from pm.adapters.tracker import (
     ItemFilter,
     ItemNotFoundError,
     Sprint,
+    StatusMove,
     Tracker,
     TrackerItem,
     TrackerReadOnlyError,
@@ -529,6 +531,9 @@ class AzureDevOpsTracker(Tracker):
         have added it, and `list_comments` is how a second try finds that out."""
         if self._project_of.get(item_id.rpartition("-")[0]) not in self._s.comment_projects:
             raise TrackerReadOnlyError("the Azure DevOps tracker is read-only: this comment was not added to Azure DevOps")
+        return self._post_comment(item_id, body, tags)
+
+    def _post_comment(self, item_id: str, body: str, tags: list[str] | None) -> ItemComment:
         self._one(item_id)  # an item that is not there raises before anything is sent
         project, number = self._parse(item_id)
         try:
@@ -556,5 +561,79 @@ class AzureDevOpsTracker(Tracker):
     def create_item(self, payload: TrackerItem) -> TrackerItem:
         raise TrackerReadOnlyError("the Azure DevOps tracker is read-only: this item was not created in Azure DevOps")
 
+    # ---- a move a person asked for, in the projects the operator named
+
+    def change_prefixes(self) -> tuple[str, ...]:
+        return tuple(sorted(prefix for prefix, project in self._project_of.items() if project in self._s.change_projects))
+
+    def _may_change(self, item_id: str) -> None:
+        if self._project_of.get(item_id.rpartition("-")[0]) not in self._s.change_projects:
+            raise TrackerReadOnlyError("the Azure DevOps tracker is read-only: this item was not moved in Azure DevOps")
+
+    def _forget(self, item_id: str) -> None:
+        """What was read before a change is not what is there now."""
+        self._single.pop(item_id, None)
+        self._moves.pop(item_id, None)
+        self._loaded_at = None
+
+    @_reads_azure_devops
+    def current_status(self, item_id: str) -> StatusMove:
+        self._forget(item_id)  # a move is decided on the status as it is this moment
+        item = self._one(item_id)
+        return StatusMove(item.status_label or item.status, item.status)
+
+    @_reads_azure_devops
+    def status_moves(self, item_id: str) -> list[StatusMove]:
+        """The states of the item's type. Azure DevOps may still refuse one its workflow does not reach from where the item is."""
+        self._may_change(item_id)
+        project, _ = self._parse(item_id)
+        mapping = self._maps[project]
+        fields = self._raw(item_id)["fields"]
+        current = str(fields.get(mapping.field_of("status")) or "").lower()
+        kind = quote(str(fields["System.WorkItemType"]), safe="")
+        states = self._get(f"{self._in(project)}/wit/workitemtypes/{kind}/states")["value"]
+        return [
+            StatusMove(str(s["name"]), mapping.statuses.apply(str(s["name"])))
+            for s in states
+            if str(s.get("category") or "") != "Removed" and str(s["name"]).lower() != current
+        ]
+
+    @_reads_azure_devops
     def transition(self, item_id: str, to_status: str) -> TrackerItem:
-        raise TrackerReadOnlyError("the Azure DevOps tracker is read-only: this item was not moved in Azure DevOps")
+        """Sent once and never retried: `current_status` is how a second try finds that it was made."""
+        self._may_change(item_id)
+        project, number = self._parse(item_id)
+        change = [{"op": "add", "path": f"/fields/{self._maps[project].field_of('status')}", "value": to_status}]
+        try:
+            response = self._http.request(
+                "PATCH", f"{self._in(project)}/wit/workitems/{number}", params={"api-version": API_VERSION},
+                content=json.dumps(change), headers={"Content-Type": "application/json-patch+json"},
+            )
+        except httpx.TransportError as exc:
+            raise AzureDevOpsError(f"no answer from Azure DevOps ({type(exc).__name__}): check {item_id} before trying again") from None
+        finally:
+            self._forget(item_id)
+        if response.status_code != 200:
+            why = {400: ": its workflow does not allow that move from where it is", 203: ": the token needs Work Items (read and write)",
+                   401: ": the token needs Work Items (read and write)", 403: ": the token needs Work Items (read and write)"}.get(response.status_code, "")
+            raise AzureDevOpsError(f"Azure DevOps did not move {item_id} (HTTP {response.status_code}){why}")
+        return self._one(item_id)
+
+    @_reads_azure_devops
+    def add_change_note(self, item_id: str, body: str) -> None:
+        self._may_change(item_id)
+        self._post_comment(item_id, body, None)
+
+    @_reads_azure_devops
+    def is_project_member(self, item_id: str, *, email: str | None, name: str | None) -> bool:
+        """The members of the project's teams, or, when the token may not read teams, the people who own its items."""
+        project, _ = self._parse(item_id)
+        try:
+            people = self._team_members(project)
+        except (_Forbidden, _NotFound):
+            self._load()
+            people = dict(self._owners)
+        address, full_name = (email or "").strip().lower(), (name or "").strip().lower()
+        if address and any(person.strip().lower() == address for person in people):
+            return True
+        return bool(full_name) and sum(shown.strip().lower() == full_name for shown in people.values()) == 1
