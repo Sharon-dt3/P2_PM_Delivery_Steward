@@ -384,8 +384,10 @@ def main(argv: list[str] | None = None, *, block: bool = True) -> int:
         if watch_for_summaries(entries, db_path=args.db, **options, **({"batches": False} if args.tracker_only else {})):
             print("The evening brief is made as soon as the day's work summary is saved; its own time is the backstop (PM_EVENING_EARLY=0 turns this off).")
     changes = chat_changes.start(entries, db_path=args.db)
-    if changes:
+    if changes and chat_changes.enabled():
         print(f"Ticket changes asked for in the channel are made at once, in: {os.environ.get(chat_changes.ENV_PROJECTS)}.")
+    if changes and chat_changes.challenges_on():
+        print("A reply that disputes a posted brief is checked against the tracker and risk log and answered in its thread.")
     try:
         while True:
             _time.sleep(HEARTBEAT_SECONDS)

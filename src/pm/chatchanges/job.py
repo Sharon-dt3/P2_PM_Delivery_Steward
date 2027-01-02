@@ -13,12 +13,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from spine.approval.kill_switch import kill_switch_pressed
-from spine.approval.proposals import APPROVED, PENDING, Proposal, ProposalStore
+from spine.approval.proposals import ProposalStore
 
 from pm.adapters.tracker import ItemNotFoundError, Tracker
-from pm.approval.audit import AUTO_APPROVER, write_audit
+from pm.approval.audit import AUTO_APPROVER
 from pm.chatchanges import apply
-from pm.chatchanges.apply import CHANGE_TYPE, REPLY_TYPE
+from pm.chatchanges.apply import CHANGE_TYPE
 from pm.chatchanges.claims import claim
 from pm.chatchanges.decide import ALREADY, ASK, MOVE, choose
 from pm.chatchanges.judge import ChangeDraft, Request, checked, judge, worth_asking
@@ -106,37 +106,13 @@ class _Channel:
             return f"{done} I could not add a comment on the ticket saying who asked."
         return done
 
-    def _approved(self, kind: str, key: str, payload: dict, source: str, model: dict) -> Proposal:
-        """The system's own approval: the person's message is the instruction (a change), or the answer to it (a reply)."""
-        proposal = self.proposals.create(type=kind, payload=payload, original_model_output=model, source_refs=[source], idempotency_key=key)
-        if proposal.status == PENDING:
-            proposal = self.proposals.approve(proposal.id, approver_id=AUTO_APPROVER)
-            write_audit(self.db_path, actor=AUTO_APPROVER, action="proposal.approved", proposal_id=proposal.id, details={"type": kind})
-        return proposal
-
     def _move(self, message: ChatMessage, ticket: str, before: str, after: str, draft: ChangeDraft) -> None:
         source = f"teams:{self.channel_id}:{message.id}"
         payload = {"ticket": ticket, "from": before, "to": after, "asked_by": message.author_id, "target_channel": self.channel_id}
-        proposal = self._approved(CHANGE_TYPE, f"chat-change:{source}:{ticket}", payload, source, draft.model_dump())
+        proposal = apply.approve_now(
+            CHANGE_TYPE, f"chat-change:{source}:{ticket}", payload, source, draft.model_dump(), db_path=self.db_path,
+        )
         apply.move(proposal, tracker=self.tracker, store=self.proposals, db_path=self.db_path, actor=AUTO_APPROVER)
-
-    # -- the answers -----------------------------------------------------
-
-    def send_waiting(self) -> None:
-        for answer in self.store.unsent(MAX_SEND_ATTEMPTS):
-            source = f"teams:{self.channel_id}:{answer.message_id}"
-            payload = {"target_channel": self.channel_id, "reply_to": answer.reply_to, "content": answer.text}
-            proposal = self._approved(REPLY_TYPE, f"chat-change-reply:{source}", payload, source, {})
-            if proposal.status != APPROVED:  # it went, and the store was not told
-                self.store.sent(answer.message_id)
-                continue
-            try:
-                apply.reply(proposal, send_reply=self.send_reply, store=self.proposals, db_path=self.db_path, actor=AUTO_APPROVER)
-            except Exception as exc:  # noqa: BLE001 - tried again on the next look
-                logger.warning("chat_change_reply_not_sent message=%s error=%s", answer.message_id, type(exc).__name__)
-                self.store.tried(answer.message_id)
-                continue
-            self.store.sent(answer.message_id)
 
 
 def run_chat_change_tick(
@@ -159,6 +135,9 @@ def run_chat_change_tick(
                 channel.handle(message, thread_before(messages, message), tried)
             except Exception as exc:  # noqa: BLE001 - one message must not stop the others
                 logger.warning("chat_change_message_failed message=%s error=%s: %s", message.id, type(exc).__name__, exc)
-        channel.send_waiting()
+        apply.send_replies(
+            channel.store, channel_id, send_reply=send_reply, db_path=db_path, key_prefix="chat-change-reply",
+            max_attempts=MAX_SEND_ATTEMPTS,
+        )
     except Exception as exc:  # noqa: BLE001 - the watcher goes on to the next channel and the next minute
         logger.warning("chat_change_tick_failed channel=%s error=%s: %s", channel_id, type(exc).__name__, exc)
